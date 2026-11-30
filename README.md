@@ -1,0 +1,131 @@
+# AI Study Assistant
+
+A RAG study assistant that answers questions from your own notes, generates multiple-choice quizzes, and exposes both as a FastAPI API — with keyword checks, a refusal guardrail, and LLM-as-judge evals.
+
+## Features
+
+- **Ask over your notes** — retrieves the most relevant chunks and answers only from that context (or says it doesn't know)
+- **Quiz agent** — generates multiple-choice questions with structured output (`question`, 4 choices, correct index, explanation)
+- **FastAPI API** — `GET /`, `POST /ask`, and `POST /quiz`, with interactive docs at `/docs`
+- **CLI tools** — interactive Q&A, a quiz session that keeps score, and an eval runner
+- **Evals** — keyword checks, an LLM-as-judge grader, and a refusal test for off-notes questions
+
+## Architecture
+
+```mermaid
+flowchart TD
+  pdfs["PDFs in data/"] --> ingest["ingest.py"]
+  ingest --> embed["HuggingFace embeddings<br/>all-MiniLM-L6-v2"]
+  embed --> chroma["Chroma<br/>persist_directory: chroma_db"]
+  chroma --> retrieve["Retrieve top 4 chunks"]
+  retrieve --> groq["ChatGroq<br/>openai/gpt-oss-20b, temperature 0"]
+  groq --> answer["ask() / make_quiz()"]
+  answer --> api["FastAPI<br/>POST /ask and POST /quiz"]
+```
+
+1. **Ingest** — PDFs in `study-assistant/data/` are split into 1000-character chunks (200-character overlap), embedded locally, and stored in Chroma.
+2. **Retrieve** — each question or quiz topic pulls the top 4 chunks from `chroma_db/`.
+3. **Generate** — Groq answers or writes a quiz strictly from that context. The quiz path uses `with_structured_output(Quiz)`.
+4. **Serve** — `ask()` and `make_quiz()` are also available over FastAPI.
+
+## Tech stack
+
+- **Python**
+- **LangChain** — `ChatPromptTemplate`, LCEL (`prompt | llm`), document loaders and splitters
+- **HuggingFace embeddings** — `sentence-transformers/all-MiniLM-L6-v2` (runs locally)
+- **Chroma** — persistent vector store (`chroma_db/`)
+- **Groq** — `ChatGroq` with `openai/gpt-oss-20b`, temperature `0`
+- **Pydantic** — quiz schema and API request models
+- **FastAPI** + **uvicorn** — HTTP API and Swagger UI at `/docs`
+
+## Setup
+
+Requires Python 3.10+ and a free [Groq API key](https://console.groq.com/).
+
+```powershell
+cd study-assistant
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+copy ..\.env.example .env
+# Edit .env and set GROQ_API_KEY
+
+mkdir data
+# Put your PDF notes in study-assistant/data/
+```
+
+On macOS or Linux, use `python3 -m venv .venv`, `source .venv/bin/activate`, and `cp ../.env.example .env`.
+
+The first run downloads the embedding model from Hugging Face into your local cache. After that, embeddings run offline. Chat still needs the Groq API.
+
+## How to run
+
+Run every command from `study-assistant/` (paths like `data/` and `chroma_db/` are relative to the working directory).
+
+**1. Ingest your notes**
+
+```powershell
+python ingest.py
+```
+
+**2. Ask questions (CLI)**
+
+```powershell
+python ask.py
+```
+
+Type a question, or `exit` to quit. Each answer lists its source file and page.
+
+**3. API server**
+
+```powershell
+uvicorn api:app --reload
+```
+
+Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the interactive Swagger UI, or [http://127.0.0.1:8000/](http://127.0.0.1:8000/) for the health check.
+
+**4. Quiz CLI**
+
+```powershell
+python quiz_cli.py
+```
+
+Enter a topic, answer with A–D, and see your score plus each explanation.
+
+**5. Evals**
+
+```powershell
+python eval.py
+```
+
+## API endpoints
+
+| Method | Path | Body | Response |
+| ------ | ---- | ---- | -------- |
+| `GET` | `/` | — | `{ "status": "ok" }` |
+| `POST` | `/ask` | `{ "question": "..." }` | `{ "answer": "...", "sources": [{ "source": "...", "page": 1 }] }` |
+| `POST` | `/quiz` | `{ "topic": "...", "n": 3 }` | `{ "questions": [{ "question": "...", "choices": ["..."], "answer_index": 0, "explanation": "..." }] }` |
+
+`n` defaults to 3 if omitted.
+
+## Evals
+
+`eval.py` grades the assistant three ways:
+
+- **Keyword checks** — the answer must contain the expected facts
+- **LLM-as-judge** — the same Groq model returns a structured `{ correct, reason }` verdict
+- **Refusal test** — an off-notes question (for example, a World Cup trivia item) should be answered with "I don't know"
+
+The bundled cases in `eval.py` are examples. Replace the questions and keywords with real facts from your PDFs before treating the score as meaningful.
+
+**Results:** coming soon, once the eval set is filled in from the ingested notes.
+
+## Roadmap and limitations
+
+- Answers are grounded in ingested PDFs only, by design. There is no open-web search.
+- The default Groq model is `openai/gpt-oss-20b`. Groq sometimes retires models, so this may need to be updated.
+- The vector store is local Chroma, not a hosted database.
+- There is no live demo link yet.
+- Eval questions are still placeholders, so published accuracy numbers are not available yet.
+- Next: a completed eval set with reported scores, and a deployed API or UI.
