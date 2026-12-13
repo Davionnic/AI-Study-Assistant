@@ -9,6 +9,7 @@ A RAG study assistant that answers questions from your own notes, generates mult
 - **FastAPI API** — `GET /`, `POST /ask`, and `POST /quiz`, with interactive docs at `/docs`
 - **CLI tools** — interactive Q&A, a quiz session that keeps score, and an eval runner
 - **Evals** — keyword checks, an LLM-as-judge grader, and a refusal test for off-notes questions
+- **Tests** — a unit test suite that runs offline, with no Groq API key
 
 ## Architecture
 
@@ -69,6 +70,8 @@ Run every command from `study-assistant/` (paths like `data/` and `chroma_db/` a
 python ingest.py
 ```
 
+Re-running ingest rebuilds the index from the PDFs in `data/`, so chunks are not duplicated. If no PDF text is found, the existing index is left unchanged.
+
 **2. Ask questions (CLI)**
 
 ```powershell
@@ -109,6 +112,8 @@ python eval.py
 
 `n` defaults to 3 if omitted.
 
+Invalid input is rejected with `422 Unprocessable Entity` before any model call: a blank `question` or `topic`, or an `n` outside 1–10. Leading and trailing whitespace is stripped. The quiz schema also requires exactly 4 choices and an `answer_index` from 0 to 3.
+
 ## Evals
 
 `eval.py` grades the assistant three ways:
@@ -120,6 +125,24 @@ python eval.py
 The bundled cases in `eval.py` are examples. Replace the questions and keywords with real facts from your PDFs before treating the score as meaningful.
 
 **Results:** coming soon, once the eval set is filled in from the ingested notes.
+
+## Tests
+
+The test suite uses fakes for the retriever, the chat model, and embeddings, so it needs no Groq API key, no network, and no model download.
+
+```bash
+cd study-assistant
+python -m unittest discover -s tests -v
+```
+
+It covers:
+
+- importing `rag`, `api`, `eval`, and `ingest` without `GROQ_API_KEY`
+- `ask()` returning the answer with 1-based source pages
+- the quiz schema rejecting the wrong number of choices or an `answer_index` outside 0–3
+- API health check, whitespace stripping, default `n`, and `422` responses for blank or out-of-range input
+- the eval refusal check, including answers that use a curly apostrophe
+- ingest not duplicating chunks when re-run, and keeping the index when no PDFs are found
 
 ## Roadmap and limitations
 

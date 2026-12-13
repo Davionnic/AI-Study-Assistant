@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 from langchain_core.prompts import ChatPromptTemplate
-from rag import ask, llm
+from rag import ask, get_llm
 
 # Example test cases: replace the questions and keywords with real facts from your PDFs
 tests = [
@@ -18,24 +18,34 @@ judge_prompt = ChatPromptTemplate.from_template(
     "Question: {question}\nAnswer: {answer}\nExpected facts: {keywords}\n"
     "Is the answer correct and consistent with the expected facts?"
 )
-judge = judge_prompt | llm.with_structured_output(Verdict)
 
-passed = 0
-for t in tests:
-    result = ask(t["question"])
-    answer = result["answer"]
-    lower = answer.lower()
+def is_refusal(answer: str) -> bool:
+    lower = answer.lower().replace("\u2019", "'")
+    return "don't know" in lower or "do not know" in lower
 
-    if t.get("refuse"):
-        ok = "don't know" in lower or "do not know" in lower
-        reason = "refused" if ok else "answered something it shouldn't"
-    else:
-        keyword_ok = all(k.lower() in lower for k in t["keywords"])
-        verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t["keywords"]})
-        ok = keyword_ok and verdict.correct
-        reason = f"keywords={keyword_ok}, judge={verdict.correct} ({verdict.reason})"
+def main() -> None:
+    judge = judge_prompt | get_llm().with_structured_output(Verdict)
 
-    passed += ok
-    print(f"{'PASS' if ok else 'FAIL'} | {t['question']}\n   {reason}\n")
+    passed = 0
+    for t in tests:
+        result = ask(t["question"])
+        answer = result["answer"]
+        lower = answer.lower()
 
-print(f"Score: {passed}/{len(tests)}")
+        if t.get("refuse"):
+            ok = is_refusal(answer)
+            reason = "refused" if ok else "answered something it shouldn't"
+        else:
+            keyword_ok = all(k.lower() in lower for k in t["keywords"])
+            verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t["keywords"]})
+            ok = keyword_ok and verdict.correct
+            reason = f"keywords={keyword_ok}, judge={verdict.correct} ({verdict.reason})"
+
+        passed += ok
+        print(f"{'PASS' if ok else 'FAIL'} | {t['question']}\n   {reason}\n")
+
+    print(f"Score: {passed}/{len(tests)}")
+
+
+if __name__ == "__main__":
+    main()

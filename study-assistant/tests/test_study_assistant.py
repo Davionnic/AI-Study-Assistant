@@ -1,0 +1,288 @@
+"""Tests for the study assistant that need no Groq API key, network, or embedding download.
+
+The retriever and the chat model are replaced with small fakes, so these tests
+exercise the real prompt wiring, source formatting, quiz schema, API validation,
+eval refusal check, and ingest rebuild logic.
+
+Run from study-assistant/:  python -m unittest discover -s tests -v
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from langchain_core.language_models.fake_chat_models import FakeListChatModel  # noqa: E402
+from langchain_core.runnables import RunnableLambda  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
+
+import api  # noqa: E402
+import eval as eval_script  # noqa: E402
+import ingest  # noqa: E402
+import rag  # noqa: E402
+
+
+def doc(text, source="data/notes.pdf", page=0):
+    return SimpleNamespace(page_content=text, metadata={"source": source, "page": page})
+
+
+class FakeRetriever:
+    def __init__(self, docs):
+        self.docs = docs
+        self.queries = []
+
+    def invoke(self, query):
+        self.queries.append(query)
+        return self.docs
+
+
+class ImportTests(unittest.TestCase):
+    def test_modules_import_without_groq_key(self):
+        env = {k: v for k, v in os.environ.items() if k != "GROQ_API_KEY"}
+        code = "import rag, api, eval, ingest; print('ok')"
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=HERE, env=env, capture_output=True, text=True, timeout=120
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ok", result.stdout)
+
+    def test_nothing_loaded_at_import(self):
+        self.assertIsNone(rag._retriever)
+        self.assertIsNone(rag._llm)
+
+
+class AskTests(unittest.TestCase):
+    def test_ask_returns_answer_and_one_based_pages(self):
+        retriever = FakeRetriever([doc("A process is a program in execution.", page=0),
+                                   doc("A thread shares memory.", source="data/threads.pdf", page=4)])
+        llm = FakeListChatModel(responses=["A process is a program in execution."])
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            result = rag.ask("What is a process?")
+
+        self.assertEqual(retriever.queries, ["What is a process?"])
+        self.assertEqual(result["answer"], "A process is a program in execution.")
+        self.assertEqual(
+            result["sources"],
+            [{"source": "data/notes.pdf", "page": 1}, {"source": "data/threads.pdf", "page": 5}],
+        )
+
+    def test_ask_handles_missing_metadata(self):
+        retriever = FakeRetriever([SimpleNamespace(page_content="text", metadata={})])
+        llm = FakeListChatModel(responses=["answer"])
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            result = rag.ask("q")
+        self.assertEqual(result["sources"], [{"source": "Unknown source", "page": 1}])
+
+
+GOOD_QUIZ = {
+    "questions": [
+        {
+            "question": "What is a process?",
+            "choices": ["A program in execution", "A file", "A disk", "A cable"],
+            "answer_index": 0,
+            "explanation": "The notes define a process as a program in execution.",
+        }
+    ]
+}
+
+
+class QuizSchemaTests(unittest.TestCase):
+    def _question(self, **overrides):
+        q = dict(GOOD_QUIZ["questions"][0])
+        q.update(overrides)
+        return {"questions": [q]}
+
+    def test_valid_quiz_accepted(self):
+        quiz = rag.Quiz.model_validate(GOOD_QUIZ)
+        self.assertEqual(quiz.questions[0].answer_index, 0)
+
+    def test_rejects_wrong_number_of_choices(self):
+        with self.assertRaises(ValidationError):
+            rag.Quiz.model_validate(self._question(choices=["A", "B", "C"]))
+        with self.assertRaises(ValidationError):
+            rag.Quiz.model_validate(self._question(choices=["A", "B", "C", "D", "E"]))
+
+    def test_rejects_answer_index_out_of_range(self):
+        for bad in (-1, 4):
+            with self.subTest(answer_index=bad), self.assertRaises(ValidationError):
+                rag.Quiz.model_validate(self._question(answer_index=bad))
+
+
+class MakeQuizTests(unittest.TestCase):
+    def test_make_quiz_returns_plain_dict(self):
+        retriever = FakeRetriever([doc("A process is a program in execution.")])
+        structured = RunnableLambda(lambda prompt_value: rag.Quiz.model_validate(GOOD_QUIZ))
+        llm = mock.Mock()
+        llm.with_structured_output.return_value = structured
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            result = rag.make_quiz("processes", 1)
+
+        llm.with_structured_output.assert_called_once_with(rag.Quiz)
+        self.assertEqual(result, GOOD_QUIZ)
+        self.assertEqual(retriever.queries, ["processes"])
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(api.app)
+
+    def test_health(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_ask_strips_whitespace_and_returns_result(self):
+        fake = mock.Mock(return_value={"answer": "42", "sources": []})
+        with mock.patch.object(api, "ask", fake):
+            response = self.client.post("/ask", json={"question": "  meaning?  "})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"answer": "42", "sources": []})
+        fake.assert_called_once_with("meaning?")
+
+    def test_ask_rejects_blank_question(self):
+        fake = mock.Mock()
+        with mock.patch.object(api, "ask", fake):
+            for blank in ("", "   ", "\n\t"):
+                with self.subTest(question=blank):
+                    response = self.client.post("/ask", json={"question": blank})
+                    self.assertEqual(response.status_code, 422)
+        fake.assert_not_called()
+
+    def test_quiz_defaults_to_three_questions(self):
+        fake = mock.Mock(return_value=GOOD_QUIZ)
+        with mock.patch.object(api, "make_quiz", fake):
+            response = self.client.post("/quiz", json={"topic": "processes"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), GOOD_QUIZ)
+        fake.assert_called_once_with("processes", 3)
+
+    def test_quiz_rejects_bad_n_and_blank_topic(self):
+        fake = mock.Mock()
+        bad_bodies = [
+            {"topic": "os", "n": 0},
+            {"topic": "os", "n": -1},
+            {"topic": "os", "n": 11},
+            {"topic": "os", "n": 1000},
+            {"topic": "   ", "n": 3},
+        ]
+        with mock.patch.object(api, "make_quiz", fake):
+            for body in bad_bodies:
+                with self.subTest(body=body):
+                    response = self.client.post("/quiz", json=body)
+                    self.assertEqual(response.status_code, 422)
+        fake.assert_not_called()
+
+    def test_quiz_accepts_bounds(self):
+        fake = mock.Mock(return_value=GOOD_QUIZ)
+        with mock.patch.object(api, "make_quiz", fake):
+            for n in (1, 10):
+                response = self.client.post("/quiz", json={"topic": "os", "n": n})
+                self.assertEqual(response.status_code, 200)
+
+
+class EvalTests(unittest.TestCase):
+    def test_refusal_detection(self):
+        self.assertTrue(eval_script.is_refusal("I don't know."))
+        self.assertTrue(eval_script.is_refusal("I don\u2019t know based on the notes."))
+        self.assertTrue(eval_script.is_refusal("I do not know the answer."))
+        self.assertFalse(eval_script.is_refusal("Argentina won the 2022 FIFA World Cup."))
+
+
+class FakeEmbeddings:
+    """Deterministic tiny embeddings so the ingest test needs no model download."""
+
+    def embed_documents(self, texts):
+        return [[float(len(t)), 1.0, 0.5] for t in texts]
+
+    def embed_query(self, text):
+        return [float(len(text)), 1.0, 0.5]
+
+
+def write_pdf(path: Path, text: str) -> None:
+    content = f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    path.write_bytes(out)
+
+
+class IngestTests(unittest.TestCase):
+    def test_rerunning_ingest_does_not_duplicate_chunks(self):
+        from langchain_chroma import Chroma
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            data = tmp / "data"
+            data.mkdir()
+            write_pdf(data / "notes.pdf", "A process is a program in execution.")
+            db_dir = str(tmp / "chroma_db")
+
+            with mock.patch.object(ingest, "DATA_DIR", data), \
+                 mock.patch.object(ingest, "DB_DIR", db_dir), \
+                 mock.patch.object(ingest, "HuggingFaceEmbeddings", return_value=FakeEmbeddings()), \
+                 mock.patch("builtins.print"):
+                ingest.main()
+                ingest.main()
+
+            db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
+            self.assertEqual(db._collection.count(), 1)
+
+    def test_ingest_with_no_pdfs_keeps_existing_index(self):
+        from langchain_chroma import Chroma
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            data = tmp / "data"
+            data.mkdir()
+            write_pdf(data / "notes.pdf", "A process is a program in execution.")
+            db_dir = str(tmp / "chroma_db")
+            empty = tmp / "empty"
+            empty.mkdir()
+
+            patches = [
+                mock.patch.object(ingest, "DB_DIR", db_dir),
+                mock.patch.object(ingest, "HuggingFaceEmbeddings", return_value=FakeEmbeddings()),
+                mock.patch("builtins.print"),
+            ]
+            for p in patches:
+                p.start()
+            try:
+                with mock.patch.object(ingest, "DATA_DIR", data):
+                    ingest.main()
+                with mock.patch.object(ingest, "DATA_DIR", empty):
+                    ingest.main()
+            finally:
+                for p in patches:
+                    p.stop()
+
+            db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
+            self.assertEqual(db._collection.count(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
