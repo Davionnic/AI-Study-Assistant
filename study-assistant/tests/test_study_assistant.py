@@ -19,6 +19,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
+import groq  # noqa: E402
+import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from langchain_core.language_models.fake_chat_models import FakeListChatModel  # noqa: E402
 from langchain_core.runnables import RunnableLambda  # noqa: E402
@@ -282,6 +284,116 @@ class IngestTests(unittest.TestCase):
 
             db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
             self.assertEqual(db._collection.count(), 1)
+
+
+class SourceAndEmptyIndexTests(unittest.TestCase):
+    def test_sources_list_each_page_once(self):
+        retriever = FakeRetriever([
+            doc("chunk one", page=2),
+            doc("chunk two from the same page", page=2),
+            doc("chunk three", page=3),
+            doc("other file", source="data/threads.pdf", page=2),
+        ])
+        llm = FakeListChatModel(responses=["answer"])
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            result = rag.ask("q")
+        self.assertEqual(
+            result["sources"],
+            [
+                {"source": "data/notes.pdf", "page": 3},
+                {"source": "data/notes.pdf", "page": 4},
+                {"source": "data/threads.pdf", "page": 3},
+            ],
+        )
+
+    def test_ask_without_indexed_notes_skips_model(self):
+        llm = mock.Mock()
+        with mock.patch.object(rag, "get_retriever", return_value=FakeRetriever([])), \
+             mock.patch.object(rag, "get_llm", llm):
+            result = rag.ask("What is a process?")
+        self.assertEqual(result, {"answer": rag.NO_NOTES_MESSAGE, "sources": []})
+        llm.assert_not_called()
+
+    def test_quiz_without_indexed_notes_skips_model(self):
+        llm = mock.Mock()
+        with mock.patch.object(rag, "get_retriever", return_value=FakeRetriever([])), \
+             mock.patch.object(rag, "get_llm", llm):
+            result = rag.make_quiz("processes")
+        self.assertEqual(result, {"questions": []})
+        llm.assert_not_called()
+
+
+def groq_response(status_code):
+    return httpx.Response(status_code, request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions"))
+
+
+class ApiErrorHandlingTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(api.app, raise_server_exceptions=False)
+
+    def _post_with_failure(self, path, body, error):
+        with mock.patch.object(api, "ask", side_effect=error), \
+             mock.patch.object(api, "make_quiz", side_effect=error):
+            return self.client.post(path, json=body)
+
+    def test_missing_api_key_returns_503_with_hint(self):
+        error = groq.GroqError("The api_key client option must be set ...")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GROQ_API_KEY", None)
+            for path, body in (("/ask", {"question": "q"}), ("/quiz", {"topic": "os"})):
+                with self.subTest(path=path):
+                    response = self._post_with_failure(path, body, error)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertIn("GROQ_API_KEY is not set", response.json()["detail"])
+
+    def test_invalid_api_key_returns_503(self):
+        error = groq.AuthenticationError("Invalid API Key", response=groq_response(401), body=None)
+        response = self._post_with_failure("/ask", {"question": "q"}, error)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("rejected the API key", response.json()["detail"])
+
+    def test_rate_limit_returns_503(self):
+        error = groq.RateLimitError("rate limited", response=groq_response(429), body=None)
+        response = self._post_with_failure("/quiz", {"topic": "os"}, error)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("rate limit", response.json()["detail"])
+
+    def test_connection_error_returns_503(self):
+        request = httpx.Request("POST", "https://api.groq.com")
+        for error in (groq.APIConnectionError(request=request), groq.APITimeoutError(request=request)):
+            with self.subTest(error=type(error).__name__):
+                response = self._post_with_failure("/ask", {"question": "q"}, error)
+                self.assertEqual(response.status_code, 503)
+                self.assertIn("Could not reach", response.json()["detail"])
+
+    def test_other_groq_error_returns_502(self):
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "set-for-test"}):
+            error = groq.InternalServerError("upstream", response=groq_response(500), body=None)
+            response = self._post_with_failure("/ask", {"question": "q"}, error)
+        self.assertEqual(response.status_code, 502)
+
+    def test_unexpected_errors_are_not_hidden(self):
+        with mock.patch.object(api, "ask", side_effect=RuntimeError("bug")):
+            response = self.client.post("/ask", json={"question": "q"})
+        self.assertEqual(response.status_code, 500)
+
+    def test_too_long_question_and_topic_rejected(self):
+        ask_fake, quiz_fake = mock.Mock(), mock.Mock()
+        with mock.patch.object(api, "ask", ask_fake), mock.patch.object(api, "make_quiz", quiz_fake):
+            response = self.client.post("/ask", json={"question": "x" * (api.MAX_QUESTION_LENGTH + 1)})
+            self.assertEqual(response.status_code, 422)
+            response = self.client.post("/quiz", json={"topic": "x" * (api.MAX_TOPIC_LENGTH + 1)})
+            self.assertEqual(response.status_code, 422)
+            # At the limit is fine.
+            ask_fake.return_value = {"answer": "a", "sources": []}
+            quiz_fake.return_value = GOOD_QUIZ
+            self.assertEqual(
+                self.client.post("/ask", json={"question": "x" * api.MAX_QUESTION_LENGTH}).status_code, 200
+            )
+            self.assertEqual(
+                self.client.post("/quiz", json={"topic": "x" * api.MAX_TOPIC_LENGTH}).status_code, 200
+            )
 
 
 if __name__ == "__main__":

@@ -112,7 +112,23 @@ python eval.py
 
 `n` defaults to 3 if omitted.
 
-Invalid input is rejected with `422 Unprocessable Entity` before any model call: a blank `question` or `topic`, or an `n` outside 1–10. Leading and trailing whitespace is stripped. The quiz schema also requires exactly 4 choices and an `answer_index` from 0 to 3.
+Invalid input is rejected with `422 Unprocessable Entity` before any model call: a blank `question` or `topic`, a `question` longer than 1000 characters, a `topic` longer than 200 characters, or an `n` outside 1–10. Leading and trailing whitespace is stripped.
+
+If no notes have been indexed yet, `/ask` returns `{"answer": "No notes have been indexed yet. ...", "sources": []}` and `/quiz` returns `{"questions": []}` without calling the model.
+
+Problems talking to Groq return a JSON `detail` that says what to fix instead of a bare 500:
+
+| Status | When |
+| ------ | ---- |
+| `503` | `GROQ_API_KEY` is not set |
+| `503` | Groq rejected the API key |
+| `503` | Groq rate limit reached |
+| `503` | Groq could not be reached (connection error or timeout) |
+| `502` | Any other error from the Groq API |
+
+`sources` lists each file and page once, even when several retrieved chunks come from the same page.
+
+The quiz schema also requires exactly 4 choices and an `answer_index` from 0 to 3.
 
 ## Evals
 
@@ -139,6 +155,9 @@ It covers:
 
 - importing `rag`, `api`, `eval`, and `ingest` without `GROQ_API_KEY`
 - `ask()` returning the answer with 1-based source pages
+- `sources` listing each page once, and `ask()`/`make_quiz()` skipping the model when nothing is indexed
+- Groq failures (missing key, invalid key, rate limit, connection error, other API errors) mapped to `503`/`502` with a helpful `detail`
+- `422` for questions and topics over the length limits
 - the quiz schema rejecting the wrong number of choices or an `answer_index` outside 0–3
 - API health check, whitespace stripping, default `n`, and `422` responses for blank or out-of-range input
 - the eval refusal check, including answers that use a curly apostrophe

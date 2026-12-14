@@ -39,20 +39,37 @@ prompt_template = ChatPromptTemplate.from_template(
     "Context:\n{context}\n\nQuestion: {question}"
 )
 
+NO_NOTES_MESSAGE = (
+    "No notes have been indexed yet. Add PDF files to data/ and run python ingest.py."
+)
+
+
+def collect_sources(chunks) -> list[dict]:
+    """Source file and 1-based page for each chunk, without repeating a page."""
+    sources = []
+    seen = set()
+    for c in chunks:
+        entry = {
+            "source": c.metadata.get("source", "Unknown source"),
+            "page": c.metadata.get("page", 0) + 1,
+        }
+        key = (entry["source"], entry["page"])
+        if key not in seen:
+            seen.add(key)
+            sources.append(entry)
+    return sources
+
+
 def ask(question: str) -> dict:
     chunks = get_retriever().invoke(question)
+    if not chunks:
+        # Nothing indexed: don't spend a model call on an empty context.
+        return {"answer": NO_NOTES_MESSAGE, "sources": []}
     context = "\n\n".join([c.page_content for c in chunks])
     answer = (prompt_template | get_llm()).invoke({"context": context, "question": question})
-    sources = [
-        {
-            "source": c.metadata.get("source", "Unknown source"),
-            "page": c.metadata.get("page", 0) + 1
-        }
-        for c in chunks
-    ]
     return {
         "answer": answer.content,
-        "sources": sources
+        "sources": collect_sources(chunks)
     }
 
 class QuizQuestion(BaseModel):
@@ -72,6 +89,8 @@ quiz_prompt = ChatPromptTemplate.from_template(
 
 def make_quiz(topic: str, n: int=3) -> dict:
     chunks = get_retriever().invoke(topic)
+    if not chunks:
+        return {"questions": []}
     context = "\n\n".join([c.page_content for c in chunks])
     quiz_llm = get_llm().with_structured_output(Quiz)
     quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
