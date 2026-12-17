@@ -3,7 +3,7 @@ import os
 import groq
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from rag import ask, make_quiz
+from rag import ask, groq_error_message, make_quiz
 
 app = FastAPI(title="Study Assistant")
 
@@ -21,28 +21,15 @@ def call_model(func, *args):
     """
     try:
         return func(*args)
-    except groq.AuthenticationError:
-        raise HTTPException(
-            status_code=503,
-            detail="Groq rejected the API key. Check that GROQ_API_KEY in .env is set to a valid key.",
-        )
-    except groq.RateLimitError:
-        raise HTTPException(
-            status_code=503,
-            detail="Groq rate limit reached. Wait a moment and try again.",
-        )
-    except groq.APIConnectionError:  # also covers APITimeoutError
-        raise HTTPException(
-            status_code=503,
-            detail="Could not reach the Groq API. Check your internet connection and try again.",
-        )
+    except groq.AuthenticationError as exc:
+        raise HTTPException(status_code=503, detail=groq_error_message(exc))
+    except groq.RateLimitError as exc:
+        raise HTTPException(status_code=503, detail=groq_error_message(exc))
+    except groq.APIConnectionError as exc:  # also covers APITimeoutError
+        raise HTTPException(status_code=503, detail=groq_error_message(exc))
     except groq.GroqError as exc:
-        if not os.environ.get("GROQ_API_KEY"):
-            raise HTTPException(
-                status_code=503,
-                detail="GROQ_API_KEY is not set. Copy .env.example to .env and add your Groq API key.",
-            )
-        raise HTTPException(status_code=502, detail="The Groq API returned an error. Try again later.")
+        status_code = 503 if not os.environ.get("GROQ_API_KEY") else 502
+        raise HTTPException(status_code=status_code, detail=groq_error_message(exc))
 
 
 class Question(BaseModel):

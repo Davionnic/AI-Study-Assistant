@@ -1,38 +1,53 @@
-from dotenv import load_dotenv
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_chroma import Chroma
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate
+"""Interactive question-and-answer over your notes (command line).
+
+Uses the same rag.ask() as the API, so the CLI gets the same behaviour:
+the empty-index message, sources listed once per page, and a plain-language
+message instead of a traceback when Groq fails.
+"""
+import sys
+
+import groq
+
+from rag import ask, groq_error_message
+
+PROMPT = "Enter your question (or 'exit' to quit): "
+QUIT_WORDS = {"exit", "quit"}
 
 
-load_dotenv()  # Load environment variables from .env file
+def print_result(result: dict) -> None:
+    print(f"Answer: {result['answer']}")
+    if result["sources"]:
+        print("\nSources:")
+        for s in result["sources"]:
+            print(f"- {s['source']} (page {s['page']})")
 
 
-embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-db = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
-retriever = db.as_retriever(search_kwargs={"k": 4})
+def main() -> int:
+    while True:
+        try:
+            question = input(PROMPT).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
 
-llm = ChatGroq(model="openai/gpt-oss-20b", temperature=0)
-prompt_template = ChatPromptTemplate.from_template(
-    "You are a helpful assistant. Use the following context to answer the question.\n\n"
-    "Answer using ONLY the context below. If the answer isn't in it, say you don't know.\n\n"
-    "Context:\n{context}\n\n"
-    "Question: {question}\n"
-    "Answer:"
-)
+        if question.lower() in QUIT_WORDS:
+            return 0
+        if not question:
+            # Don't spend a retrieval or model call on an empty question.
+            continue
 
-while True:
-    question = input("Enter your question (or 'exit' to quit): ")
-    if question.lower() == "exit":
-        break
+        try:
+            result = ask(question)
+        except groq.GroqError as exc:
+            print(f"Error: {groq_error_message(exc)}")
+            continue
+        except KeyboardInterrupt:
+            print()
+            return 0
 
-    chunks = retriever.invoke(question)
-    context = "\n".join([c.page_content for c in chunks])
+        print_result(result)
+        print()
 
-    answer = (prompt_template | llm).invoke({"context": context, "question": question})
-    print(f"Answer: {answer.content}")
 
-    print("\nSources:")
-    for c in chunks:
-        print(f"- {c.metadata.get('source', 'Unknown source')} (page {c.metadata.get('page', 0) + 1})")
-        
+if __name__ == "__main__":
+    sys.exit(main())

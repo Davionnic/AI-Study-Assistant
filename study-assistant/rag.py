@@ -1,3 +1,6 @@
+import os
+
+import groq
 from dotenv import load_dotenv
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
@@ -95,3 +98,16 @@ def make_quiz(topic: str, n: int=3) -> dict:
     quiz_llm = get_llm().with_structured_output(Quiz)
     quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
     return quiz.model_dump()
+
+
+def groq_error_message(exc: groq.GroqError) -> str:
+    """Plain-language explanation of a Groq failure, shared by the API and the CLIs."""
+    if isinstance(exc, groq.AuthenticationError):
+        return "Groq rejected the API key. Check that GROQ_API_KEY in .env is set to a valid key."
+    if isinstance(exc, groq.RateLimitError):
+        return "Groq rate limit reached. Wait a moment and try again."
+    if isinstance(exc, groq.APIConnectionError):  # also covers APITimeoutError
+        return "Could not reach the Groq API. Check your internet connection and try again."
+    if not os.environ.get("GROQ_API_KEY"):
+        return "GROQ_API_KEY is not set. Copy .env.example to .env and add your Groq API key."
+    return "The Groq API returned an error. Try again later."

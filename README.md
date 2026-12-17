@@ -78,7 +78,11 @@ Re-running ingest rebuilds the index from the PDFs in `data/`, so chunks are not
 python ask.py
 ```
 
-Type a question, or `exit` to quit. Each answer lists its source file and page.
+Type a question, or `exit` (or `quit`) to quit. Each answer lists its source file and page,
+once per page. The CLI uses the same `rag.ask()` as the API: blank questions are skipped,
+an empty index shows the "No notes have been indexed yet" message, and a Groq failure
+(missing key, rate limit, connection error) prints a short explanation and returns to the
+prompt instead of a traceback.
 
 **3. API server**
 
@@ -94,7 +98,13 @@ Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the interactiv
 python quiz_cli.py
 ```
 
-Enter a topic, answer with A–D, and see your score plus each explanation.
+Enter a topic, choose how many questions (1–10, press Enter for 3), answer with A–D, and
+see your score with a percentage plus each explanation.
+
+- A blank topic, or a question count outside 1–10, is rejected with a short message.
+- An answer that isn't A–D (including a blank line) is asked again instead of being counted wrong.
+- If no questions come back (for example, nothing is indexed yet), it says so instead of printing `Score: 0/0`.
+- A Groq failure prints a short explanation instead of a traceback, and ending input early (Ctrl+D) stops the quiz cleanly.
 
 **5. Evals**
 
@@ -161,6 +171,7 @@ It covers:
 - the quiz schema rejecting the wrong number of choices or an `answer_index` outside 0–3
 - API health check, whitespace stripping, default `n`, and `422` responses for blank or out-of-range input
 - the eval refusal check, including answers that use a curly apostrophe
+- the `ask.py` and `quiz_cli.py` command-line tools (`tests/test_cli.py`): sources listed once, blank input skipped, clean exit, empty index, Groq failures without a traceback, quiz scoring and percentage, invalid answers asked again, and bad question counts rejected
 - ingest not duplicating chunks when re-run, and keeping the index when no PDFs are found
 
 ## Roadmap and limitations
