@@ -85,6 +85,10 @@ class AskTests(unittest.TestCase):
             result = rag.ask("q")
         self.assertEqual(result["sources"], [{"source": "Unknown source", "page": 1}])
 
+    def test_collect_sources_handles_none_page(self):
+        chunks = [SimpleNamespace(page_content="text", metadata={"source": "a.pdf", "page": None})]
+        self.assertEqual(rag.collect_sources(chunks), [{"source": "a.pdf", "page": 1}])
+
 
 GOOD_QUIZ = {
     "questions": [
@@ -133,6 +137,19 @@ class MakeQuizTests(unittest.TestCase):
         llm.with_structured_output.assert_called_once_with(rag.Quiz)
         self.assertEqual(result, GOOD_QUIZ)
         self.assertEqual(retriever.queries, ["processes"])
+
+    def test_make_quiz_validates_count_and_none_response(self):
+        for bad in (0, 11, True, "3"):
+            with self.subTest(n=bad), self.assertRaises(ValueError):
+                rag.make_quiz("processes", bad)
+
+        retriever = FakeRetriever([doc("A process is a program in execution.")])
+        llm = mock.Mock()
+        llm.with_structured_output.return_value = RunnableLambda(lambda _: None)
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            with self.assertRaisesRegex(ValueError, "valid quiz"):
+                rag.make_quiz("processes", 1)
 
 
 class ApiTests(unittest.TestCase):
@@ -199,6 +216,12 @@ class EvalTests(unittest.TestCase):
         self.assertTrue(eval_script.is_refusal("I don\u2019t know based on the notes."))
         self.assertTrue(eval_script.is_refusal("I do not know the answer."))
         self.assertFalse(eval_script.is_refusal("Argentina won the 2022 FIFA World Cup."))
+
+    def test_main_handles_groq_error(self):
+        err = groq.RateLimitError("rate limited", response=groq_response(429), body=None)
+        with mock.patch.object(eval_script, "ask", side_effect=err), \
+             mock.patch("builtins.print"):
+            self.assertEqual(eval_script.main(), 1)
 
 
 class FakeEmbeddings:
@@ -339,13 +362,17 @@ class ApiErrorHandlingTests(unittest.TestCase):
 
     def test_missing_api_key_returns_503_with_hint(self):
         error = groq.GroqError("The api_key client option must be set ...")
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("GROQ_API_KEY", None)
-            for path, body in (("/ask", {"question": "q"}), ("/quiz", {"topic": "os"})):
-                with self.subTest(path=path):
-                    response = self._post_with_failure(path, body, error)
-                    self.assertEqual(response.status_code, 503)
-                    self.assertIn("GROQ_API_KEY is not set", response.json()["detail"])
+        for env_val in (None, "   "):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                if env_val is None:
+                    os.environ.pop("GROQ_API_KEY", None)
+                else:
+                    os.environ["GROQ_API_KEY"] = env_val
+                for path, body in (("/ask", {"question": "q"}), ("/quiz", {"topic": "os"})):
+                    with self.subTest(env_val=env_val, path=path):
+                        response = self._post_with_failure(path, body, error)
+                        self.assertEqual(response.status_code, 503)
+                        self.assertIn("GROQ_API_KEY is not set", response.json()["detail"])
 
     def test_invalid_api_key_returns_503(self):
         error = groq.AuthenticationError("Invalid API Key", response=groq_response(401), body=None)

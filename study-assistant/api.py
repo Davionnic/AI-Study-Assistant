@@ -3,7 +3,7 @@ import os
 import groq
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from rag import ask, groq_error_message, make_quiz
+from rag import ask, groq_error_message, has_groq_key, make_quiz
 
 app = FastAPI(title="Study Assistant")
 
@@ -28,7 +28,7 @@ def call_model(func, *args):
     except groq.APIConnectionError as exc:  # also covers APITimeoutError
         raise HTTPException(status_code=503, detail=groq_error_message(exc))
     except groq.GroqError as exc:
-        status_code = 503 if not os.environ.get("GROQ_API_KEY") else 502
+        status_code = 503 if not has_groq_key() else 502
         raise HTTPException(status_code=status_code, detail=groq_error_message(exc))
 
 

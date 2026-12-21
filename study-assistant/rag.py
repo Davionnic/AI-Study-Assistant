@@ -21,11 +21,14 @@ _retriever = None
 _llm = None
 
 
+DB_DIR = "chroma_db"
+
+
 def get_retriever():
     global _retriever
     if _retriever is None:
         embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-        db = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
+        db = Chroma(persist_directory=DB_DIR, embedding_function=embeddings)
         _retriever = db.as_retriever(search_kwargs={"k": 4})
     return _retriever
 
@@ -47,14 +50,20 @@ NO_NOTES_MESSAGE = (
 )
 
 
+def has_groq_key() -> bool:
+    return bool(os.environ.get("GROQ_API_KEY", "").strip())
+
+
 def collect_sources(chunks) -> list[dict]:
     """Source file and 1-based page for each chunk, without repeating a page."""
     sources = []
     seen = set()
     for c in chunks:
+        raw_page = c.metadata.get("page")
+        page_idx = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else 0
         entry = {
             "source": c.metadata.get("source", "Unknown source"),
-            "page": c.metadata.get("page", 0) + 1,
+            "page": page_idx + 1,
         }
         key = (entry["source"], entry["page"])
         if key not in seen:
@@ -91,12 +100,16 @@ quiz_prompt = ChatPromptTemplate.from_template(
 )
 
 def make_quiz(topic: str, n: int=3) -> dict:
+    if isinstance(n, bool) or not isinstance(n, int) or not (1 <= n <= 10):
+        raise ValueError("n must be an integer between 1 and 10")
     chunks = get_retriever().invoke(topic)
     if not chunks:
         return {"questions": []}
     context = "\n\n".join([c.page_content for c in chunks])
     quiz_llm = get_llm().with_structured_output(Quiz)
     quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
+    if quiz is None:
+        raise ValueError("The model did not return a valid quiz.")
     return quiz.model_dump()
 
 
@@ -108,6 +121,6 @@ def groq_error_message(exc: groq.GroqError) -> str:
         return "Groq rate limit reached. Wait a moment and try again."
     if isinstance(exc, groq.APIConnectionError):  # also covers APITimeoutError
         return "Could not reach the Groq API. Check your internet connection and try again."
-    if not os.environ.get("GROQ_API_KEY"):
+    if not has_groq_key():
         return "GROQ_API_KEY is not set. Copy .env.example to .env and add your Groq API key."
     return "The Groq API returned an error. Try again later."
