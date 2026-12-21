@@ -4,17 +4,25 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 
+from rag import DB_DIR
+
 
 DATA_DIR = Path("data")
-DB_DIR = "chroma_db"
 
 
 def load_chunks(data_dir: Path | None = None):
     if data_dir is None:
         data_dir = DATA_DIR  # looked up at call time
     docs = []
-    for pdf in sorted(data_dir.glob("*.pdf")):
-        docs.extend(PyPDFLoader(str(pdf)).load())
+    pdfs = sorted(
+        (p for p in data_dir.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"),
+        key=lambda p: p.name.lower(),
+    ) if data_dir.is_dir() else []
+    for pdf in pdfs:
+        try:
+            docs.extend(PyPDFLoader(str(pdf)).load())
+        except Exception as exc:
+            print(f"Skipping unreadable PDF {pdf.name}: {exc}")
     print(f"Loaded {len(docs)} documents from PDF files.")
 
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)

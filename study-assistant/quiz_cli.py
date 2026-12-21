@@ -39,6 +39,9 @@ def read_answer() -> str:
 
 def run_quiz(quiz: dict) -> None:
     questions = quiz["questions"]
+    if not questions:
+        print(NO_NOTES_MESSAGE)
+        return
     score = 0
     for i, q in enumerate(questions, start=1):
         print(f"\nQ{i}. {q['question']}")
