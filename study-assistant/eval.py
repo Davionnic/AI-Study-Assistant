@@ -1,6 +1,9 @@
+import sys
+
+import groq
 from pydantic import BaseModel
 from langchain_core.prompts import ChatPromptTemplate
-from rag import ask, get_llm
+from rag import ask, get_llm, groq_error_message
 
 # Example test cases: replace the questions and keywords with real facts from your PDFs
 tests = [
@@ -23,12 +26,15 @@ def is_refusal(answer: str) -> bool:
     lower = answer.lower().replace("\u2019", "'")
     return "don't know" in lower or "do not know" in lower
 
-def main() -> None:
-    judge = judge_prompt | get_llm().with_structured_output(Verdict)
-
+def main() -> int:
+    judge = None
     passed = 0
     for t in tests:
-        result = ask(t["question"])
+        try:
+            result = ask(t["question"])
+        except groq.GroqError as exc:
+            print(f"Error: {groq_error_message(exc)}")
+            return 1
         answer = result["answer"]
         lower = answer.lower()
 
@@ -36,16 +42,28 @@ def main() -> None:
             ok = is_refusal(answer)
             reason = "refused" if ok else "answered something it shouldn't"
         else:
+            if judge is None:
+                try:
+                    judge = judge_prompt | get_llm().with_structured_output(Verdict)
+                except groq.GroqError as exc:
+                    print(f"Error: {groq_error_message(exc)}")
+                    return 1
             keyword_ok = all(k.lower() in lower for k in t["keywords"])
-            verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t["keywords"]})
-            ok = keyword_ok and verdict.correct
-            reason = f"keywords={keyword_ok}, judge={verdict.correct} ({verdict.reason})"
+            try:
+                verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t["keywords"]})
+            except groq.GroqError as exc:
+                print(f"Error: {groq_error_message(exc)}")
+                return 1
+            ok = keyword_ok and verdict is not None and verdict.correct
+            judge_reason = verdict.reason if verdict is not None else "no verdict returned"
+            reason = f"keywords={keyword_ok}, judge={bool(verdict and verdict.correct)} ({judge_reason})"
 
         passed += ok
         print(f"{'PASS' if ok else 'FAIL'} | {t['question']}\n   {reason}\n")
 
     print(f"Score: {passed}/{len(tests)}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
