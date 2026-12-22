@@ -3,7 +3,7 @@ import sys
 import groq
 from pydantic import BaseModel
 from langchain_core.prompts import ChatPromptTemplate
-from rag import ask, get_llm, groq_error_message
+from rag import NO_NOTES_MESSAGE, ask, get_llm, groq_error_message
 
 # Example test cases: replace the questions and keywords with real facts from your PDFs
 tests = [
@@ -38,6 +38,10 @@ def main() -> int:
         answer = result["answer"]
         lower = answer.lower()
 
+        if answer == NO_NOTES_MESSAGE and not result.get("sources"):
+            print(NO_NOTES_MESSAGE)
+            return 1
+
         if t.get("refuse"):
             ok = is_refusal(answer)
             reason = "refused" if ok else "answered something it shouldn't"
@@ -62,7 +66,7 @@ def main() -> int:
         print(f"{'PASS' if ok else 'FAIL'} | {t['question']}\n   {reason}\n")
 
     print(f"Score: {passed}/{len(tests)}")
-    return 0
+    return 0 if passed == len(tests) else 1
 
 
 if __name__ == "__main__":

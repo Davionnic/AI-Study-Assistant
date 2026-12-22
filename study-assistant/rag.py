@@ -99,6 +99,10 @@ quiz_prompt = ChatPromptTemplate.from_template(
     "Context:\n{context}"
 )
 
+class InvalidQuizError(ValueError):
+    """Raised when the model returns an empty or malformed quiz payload."""
+
+
 def make_quiz(topic: str, n: int=3) -> dict:
     if isinstance(n, bool) or not isinstance(n, int) or not (1 <= n <= 10):
         raise ValueError("n must be an integer between 1 and 10")
@@ -109,7 +113,7 @@ def make_quiz(topic: str, n: int=3) -> dict:
     quiz_llm = get_llm().with_structured_output(Quiz)
     quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
     if quiz is None:
-        raise ValueError("The model did not return a valid quiz.")
+        raise InvalidQuizError("The model did not return a valid quiz.")
     return quiz.model_dump()
 
 

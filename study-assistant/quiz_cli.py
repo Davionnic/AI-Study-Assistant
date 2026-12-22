@@ -8,7 +8,7 @@ import sys
 
 import groq
 
-from rag import NO_NOTES_MESSAGE, groq_error_message, make_quiz
+from rag import InvalidQuizError, NO_NOTES_MESSAGE, groq_error_message, make_quiz
 
 LETTERS = "ABCD"
 DEFAULT_QUESTIONS = 3
@@ -77,6 +77,9 @@ def main() -> int:
             quiz = make_quiz(topic, n)
         except groq.GroqError as exc:
             print(f"Error: {groq_error_message(exc)}")
+            return 1
+        except InvalidQuizError as exc:
+            print(f"Error: {exc}")
             return 1
 
         if not quiz["questions"]:

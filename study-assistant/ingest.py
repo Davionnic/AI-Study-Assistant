@@ -1,10 +1,11 @@
+import hashlib
 from pathlib import Path
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 
-from rag import DB_DIR
+from rag import DB_DIR, EMBEDDING_MODEL
 
 
 DATA_DIR = Path("data")
@@ -38,13 +39,24 @@ def main() -> None:
         print(f"No PDF text found in {DATA_DIR}/. Add PDF notes there and run ingest again.")
         return
 
-    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
 
-    # Rebuild the index from scratch so re-running ingest does not store
-    # duplicate copies of the same chunks.
-    Chroma(persist_directory=DB_DIR, embedding_function=embeddings).delete_collection()
-    Chroma.from_documents(chunks, embeddings, persist_directory=DB_DIR)
-    print(f"Stored {len(chunks)} chunks in Chroma database at {DB_DIR}.")
+    # Upsert deterministic chunk IDs first, then remove stale IDs so a failure
+    # during embedding or storage leaves the existing index intact.
+    db = Chroma(persist_directory=DB_DIR, embedding_function=embeddings)
+    existing_ids = set(db.get(include=[])["ids"])
+    unique: dict[str, object] = {}
+    for chunk in chunks:
+        src = str(chunk.metadata.get("source", ""))
+        page = str(chunk.metadata.get("page", ""))
+        cid = hashlib.sha256(f"{src}\0{page}\0{chunk.page_content}".encode("utf-8")).hexdigest()
+        unique.setdefault(cid, chunk)
+    new_ids = list(unique)
+    db.add_documents(list(unique.values()), ids=new_ids)
+    stale_ids = sorted(existing_ids - set(new_ids))
+    if stale_ids:
+        db.delete(ids=stale_ids)
+    print(f"Stored {len(new_ids)} chunks in Chroma database at {DB_DIR}.")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import os
 import groq
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from rag import ask, groq_error_message, has_groq_key, make_quiz
+from rag import InvalidQuizError, ask, groq_error_message, has_groq_key, make_quiz
 
 app = FastAPI(title="Study Assistant")
 
@@ -30,6 +30,8 @@ def call_model(func, *args):
     except groq.GroqError as exc:
         status_code = 503 if not has_groq_key() else 502
         raise HTTPException(status_code=status_code, detail=groq_error_message(exc))
+    except InvalidQuizError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 class Question(BaseModel):
@@ -54,6 +56,7 @@ class QuizRequest(BaseModel):
     )
     n: int = Field(
         default=3,
+        strict=True,
         ge=MIN_QUIZ_QUESTIONS,
         le=MAX_QUIZ_QUESTIONS,
         description=f"Number of questions ({MIN_QUIZ_QUESTIONS}-{MAX_QUIZ_QUESTIONS})",

@@ -43,6 +43,8 @@ DRIVER = textwrap.dedent(
 
     def fake_make_quiz(topic, n=3):
         fail_if_needed()
+        if mode == "invalid_quiz":
+            raise rag.InvalidQuizError("The model did not return a valid quiz.")
         if mode == "empty":
             return {"questions": []}
         return {"questions": [
@@ -151,6 +153,12 @@ class QuizCliTests(unittest.TestCase):
         r = run_cli("quiz_cli", "processes\n\nB\n", mode="quiz")
         self.assertEqual(r.returncode, 1)
         self.assertIn("Quiz stopped.", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_invalid_quiz_error_prints_message_without_traceback(self):
+        r = run_cli("quiz_cli", "processes\n\n", mode="invalid_quiz")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("valid quiz", r.stdout)
         self.assertNotIn("Traceback", r.stderr)
 
 

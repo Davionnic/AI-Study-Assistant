@@ -193,6 +193,7 @@ class ApiTests(unittest.TestCase):
             {"topic": "os", "n": -1},
             {"topic": "os", "n": 11},
             {"topic": "os", "n": 1000},
+            {"topic": "os", "n": True},
             {"topic": "   ", "n": 3},
         ]
         with mock.patch.object(api, "make_quiz", fake):
@@ -222,6 +223,25 @@ class EvalTests(unittest.TestCase):
         with mock.patch.object(eval_script, "ask", side_effect=err), \
              mock.patch("builtins.print"):
             self.assertEqual(eval_script.main(), 1)
+
+    def test_main_short_circuits_on_no_notes_without_calling_judge(self):
+        with mock.patch.object(
+            eval_script, "ask", return_value={"answer": rag.NO_NOTES_MESSAGE, "sources": []}
+        ), mock.patch.object(eval_script, "get_llm") as llm_mock, mock.patch("builtins.print"):
+            self.assertEqual(eval_script.main(), 1)
+        llm_mock.assert_not_called()
+
+    def test_main_returns_nonzero_when_any_case_fails_and_zero_when_all_pass(self):
+        sample_tests = [{"question": "Who won?", "refuse": True}]
+        with mock.patch.object(eval_script, "tests", sample_tests), \
+             mock.patch.object(eval_script, "ask", return_value={"answer": "I guess Bob.", "sources": []}), \
+             mock.patch("builtins.print"):
+            self.assertEqual(eval_script.main(), 1)
+
+        with mock.patch.object(eval_script, "tests", sample_tests), \
+             mock.patch.object(eval_script, "ask", return_value={"answer": "I don't know.", "sources": []}), \
+             mock.patch("builtins.print"):
+            self.assertEqual(eval_script.main(), 0)
 
 
 class FakeEmbeddings:
@@ -273,6 +293,31 @@ class IngestTests(unittest.TestCase):
                  mock.patch("builtins.print"):
                 ingest.main()
                 ingest.main()
+
+            db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
+            self.assertEqual(db._collection.count(), 1)
+
+    def test_reingest_reuses_embedding_model_and_keeps_index_on_write_failure(self):
+        from langchain_chroma import Chroma
+
+        self.assertIs(ingest.EMBEDDING_MODEL, rag.EMBEDDING_MODEL)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            data = tmp / "data"
+            data.mkdir()
+            write_pdf(data / "notes.pdf", "Original process notes.")
+            db_dir = str(tmp / "chroma_db")
+
+            with mock.patch.object(ingest, "DATA_DIR", data), \
+                 mock.patch.object(ingest, "DB_DIR", db_dir), \
+                 mock.patch.object(ingest, "HuggingFaceEmbeddings", return_value=FakeEmbeddings()), \
+                 mock.patch("builtins.print"):
+                ingest.main()
+
+                write_pdf(data / "notes.pdf", "Updated notes that fail mid-write.")
+                with mock.patch.object(Chroma, "add_documents", side_effect=RuntimeError("disk full")):
+                    with self.assertRaisesRegex(RuntimeError, "disk full"):
+                        ingest.main()
 
             db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
             self.assertEqual(db._collection.count(), 1)
@@ -399,6 +444,12 @@ class ApiErrorHandlingTests(unittest.TestCase):
             error = groq.InternalServerError("upstream", response=groq_response(500), body=None)
             response = self._post_with_failure("/ask", {"question": "q"}, error)
         self.assertEqual(response.status_code, 502)
+
+    def test_invalid_quiz_error_returns_502(self):
+        with mock.patch.object(api, "make_quiz", side_effect=rag.InvalidQuizError("The model did not return a valid quiz.")):
+            response = self.client.post("/quiz", json={"topic": "os", "n": 2})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("valid quiz", response.json()["detail"])
 
     def test_unexpected_errors_are_not_hidden(self):
         with mock.patch.object(api, "ask", side_effect=RuntimeError("bug")):
