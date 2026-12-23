@@ -60,9 +60,19 @@ def collect_sources(chunks) -> list[dict]:
     seen = set()
     for c in chunks:
         raw_page = c.metadata.get("page")
-        page_idx = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else 0
+        page_idx = (
+            raw_page
+            if isinstance(raw_page, int) and not isinstance(raw_page, bool) and raw_page >= 0
+            else 0
+        )
+        raw_source = c.metadata.get("source")
+        source = (
+            raw_source.strip()
+            if isinstance(raw_source, str) and raw_source.strip()
+            else "Unknown source"
+        )
         entry = {
-            "source": c.metadata.get("source", "Unknown source"),
+            "source": source,
             "page": page_idx + 1,
         }
         key = (entry["source"], entry["page"])

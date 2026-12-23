@@ -89,6 +89,21 @@ class AskTests(unittest.TestCase):
         chunks = [SimpleNamespace(page_content="text", metadata={"source": "a.pdf", "page": None})]
         self.assertEqual(rag.collect_sources(chunks), [{"source": "a.pdf", "page": 1}])
 
+    def test_collect_sources_clamps_negative_page_and_blank_source(self):
+        chunks = [
+            SimpleNamespace(page_content="t1", metadata={"source": None, "page": -2}),
+            SimpleNamespace(page_content="t2", metadata={"source": "   ", "page": 1}),
+            SimpleNamespace(page_content="t3", metadata={"source": "  b.pdf  ", "page": 0}),
+        ]
+        self.assertEqual(
+            rag.collect_sources(chunks),
+            [
+                {"source": "Unknown source", "page": 1},
+                {"source": "Unknown source", "page": 2},
+                {"source": "b.pdf", "page": 1},
+            ],
+        )
+
 
 GOOD_QUIZ = {
     "questions": [
