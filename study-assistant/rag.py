@@ -87,7 +87,7 @@ def ask(question: str) -> dict:
 class QuizQuestion(BaseModel):
     question: str
     choices: list[str] = Field(description="Exactly 4 answer options", min_length=4, max_length=4)
-    answer_index: int = Field(description="Index 0-3 of the correct choice", ge=0, le=3)
+    answer_index: int = Field(description="Index 0-3 of the correct choice", ge=0, le=3, strict=True)
     explanation: str
 
 class Quiz(BaseModel):
@@ -112,7 +112,7 @@ def make_quiz(topic: str, n: int=3) -> dict:
     context = "\n\n".join([c.page_content for c in chunks])
     quiz_llm = get_llm().with_structured_output(Quiz)
     quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
-    if quiz is None:
+    if quiz is None or not quiz.questions:
         raise InvalidQuizError("The model did not return a valid quiz.")
     return quiz.model_dump()
 

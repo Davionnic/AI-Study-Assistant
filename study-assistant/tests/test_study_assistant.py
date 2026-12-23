@@ -119,7 +119,7 @@ class QuizSchemaTests(unittest.TestCase):
             rag.Quiz.model_validate(self._question(choices=["A", "B", "C", "D", "E"]))
 
     def test_rejects_answer_index_out_of_range(self):
-        for bad in (-1, 4):
+        for bad in (-1, 4, True, False):
             with self.subTest(answer_index=bad), self.assertRaises(ValidationError):
                 rag.Quiz.model_validate(self._question(answer_index=bad))
 
@@ -149,6 +149,12 @@ class MakeQuizTests(unittest.TestCase):
         with mock.patch.object(rag, "get_retriever", return_value=retriever), \
              mock.patch.object(rag, "get_llm", return_value=llm):
             with self.assertRaisesRegex(ValueError, "valid quiz"):
+                rag.make_quiz("processes", 1)
+
+        llm.with_structured_output.return_value = RunnableLambda(lambda _: rag.Quiz(questions=[]))
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            with self.assertRaises(rag.InvalidQuizError):
                 rag.make_quiz("processes", 1)
 
 
