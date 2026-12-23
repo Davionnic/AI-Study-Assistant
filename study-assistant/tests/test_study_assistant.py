@@ -264,6 +264,20 @@ class EvalTests(unittest.TestCase):
              mock.patch("builtins.print"):
             self.assertEqual(eval_script.main(), 0)
 
+    def test_main_fails_on_empty_suite_and_missing_keywords(self):
+        with mock.patch.object(eval_script, "tests", []), \
+             mock.patch.object(eval_script, "ask") as ask_mock, \
+             mock.patch("builtins.print"):
+            self.assertEqual(eval_script.main(), 1)
+        ask_mock.assert_not_called()
+
+        bad_case = [{"question": "Missing keywords?"}]
+        with mock.patch.object(eval_script, "tests", bad_case), \
+             mock.patch.object(eval_script, "ask") as ask_mock, \
+             mock.patch("builtins.print"):
+            self.assertEqual(eval_script.main(), 1)
+        ask_mock.assert_not_called()
+
 
 class FakeEmbeddings:
     """Deterministic tiny embeddings so the ingest test needs no model download."""

@@ -27,9 +27,17 @@ def is_refusal(answer: str) -> bool:
     return "don't know" in lower or "do not know" in lower
 
 def main() -> int:
+    if not tests:
+        print("No eval test cases configured.")
+        return 1
     judge = None
     passed = 0
     for t in tests:
+        if not t.get("refuse"):
+            keywords = t.get("keywords")
+            if not keywords or not isinstance(keywords, list):
+                print(f"Error: eval test case is missing keywords: {t.get('question')!r}")
+                return 1
         try:
             result = ask(t["question"])
         except groq.GroqError as exc:
