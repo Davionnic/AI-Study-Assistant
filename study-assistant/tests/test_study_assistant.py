@@ -529,5 +529,90 @@ class ApiErrorHandlingTests(unittest.TestCase):
             )
 
 
+class InputGuardTests(unittest.TestCase):
+    def test_ask_rejects_blank_none_and_non_string_questions(self):
+        for bad in ("", "   ", "\n\t", None, 5, b"question", ["question"]):
+            with (
+                self.subTest(question=bad),
+                mock.patch.object(rag, "get_retriever") as retriever,
+                mock.patch.object(rag, "get_llm") as llm,
+                self.assertRaisesRegex(ValueError, "question must not be blank"),
+            ):
+                rag.ask(bad)
+            retriever.assert_not_called()
+            llm.assert_not_called()
+
+    def test_ask_strips_question_before_retrieval(self):
+        retriever = FakeRetriever([])
+        with mock.patch.object(rag, "get_retriever", return_value=retriever):
+            rag.ask("  What is a process?  ")
+        self.assertEqual(retriever.queries, ["What is a process?"])
+
+    def test_make_quiz_rejects_blank_none_and_non_string_topics(self):
+        for bad in ("", "   ", "\n\t", None, 5, b"topic", ["topic"]):
+            with (
+                self.subTest(topic=bad),
+                mock.patch.object(rag, "get_retriever") as retriever,
+                mock.patch.object(rag, "get_llm") as llm,
+                self.assertRaisesRegex(ValueError, "topic must not be blank"),
+            ):
+                rag.make_quiz(bad)
+            retriever.assert_not_called()
+            llm.assert_not_called()
+
+    def test_make_quiz_strips_topic_before_retrieval(self):
+        retriever = FakeRetriever([])
+        with mock.patch.object(rag, "get_retriever", return_value=retriever):
+            self.assertEqual(rag.make_quiz("  processes  ", 1), {"questions": []})
+        self.assertEqual(retriever.queries, ["processes"])
+
+
+class EvalValidationTests(unittest.TestCase):
+    def run_main(self, cases):
+        with (
+            mock.patch.object(eval_script, "tests", cases),
+            mock.patch.object(eval_script, "ask") as ask_mock,
+            mock.patch.object(eval_script, "get_llm") as llm_mock,
+            mock.patch("builtins.print") as print_mock,
+        ):
+            code = eval_script.main()
+        printed = " ".join(str(c.args[0]) for c in print_mock.call_args_list if c.args)
+        return code, ask_mock, llm_mock, printed
+
+    def test_invalid_cases_fail_before_any_model_call(self):
+        good = {"question": "What is Pabili Po?", "keywords": ["game"]}
+        bad_cases = [
+            ("not a dict", "eval test case must be a dict"),
+            ({"keywords": ["game"]}, "missing a valid question"),
+            ({"question": "   ", "keywords": ["game"]}, "missing a valid question"),
+            ({"question": None, "keywords": ["game"]}, "missing a valid question"),
+            ({"question": 7, "keywords": ["game"]}, "missing a valid question"),
+            ({"question": "No keywords?"}, "missing valid keywords"),
+            ({"question": "Empty keywords?", "keywords": []}, "missing valid keywords"),
+            ({"question": "Keywords not a list?", "keywords": "game"}, "missing valid keywords"),
+            ({"question": "Blank keyword?", "keywords": ["game", "  "]}, "missing valid keywords"),
+            ({"question": "Non-string keyword?", "keywords": ["game", 3]}, "missing valid keywords"),
+        ]
+        for bad, message in bad_cases:
+            # The bad case comes last, so a valid first case must still not reach the model.
+            with self.subTest(case=bad):
+                code, ask_mock, llm_mock, printed = self.run_main([good, bad])
+                self.assertEqual(code, 1)
+                self.assertIn(message, printed)
+                ask_mock.assert_not_called()
+                llm_mock.assert_not_called()
+
+    def test_refusal_case_does_not_need_keywords(self):
+        cases = [{"question": "Who won?", "refuse": True}]
+        refusal = {"answer": "I don't know.", "sources": []}
+        with (
+            mock.patch.object(eval_script, "tests", cases),
+            mock.patch.object(eval_script, "ask", return_value=refusal) as ask_mock,
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(eval_script.main(), 0)
+        ask_mock.assert_called_once_with("Who won?")
+
+
 if __name__ == "__main__":
     unittest.main()
