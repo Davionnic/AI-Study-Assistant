@@ -2,7 +2,7 @@ import os
 
 import groq
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from rag import InvalidQuizError, ask, groq_error_message, has_groq_key, make_quiz
 
 app = FastAPI(title="Study Assistant")
@@ -35,6 +35,8 @@ def call_model(func, *args):
 
 
 class Question(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     question: str = Field(
         max_length=MAX_QUESTION_LENGTH,
         description=f"Question to answer from your notes (up to {MAX_QUESTION_LENGTH} characters)",
@@ -50,6 +52,8 @@ class Question(BaseModel):
 
 
 class QuizRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     topic: str = Field(
         max_length=MAX_TOPIC_LENGTH,
         description=f"Topic to quiz on (up to {MAX_TOPIC_LENGTH} characters)",

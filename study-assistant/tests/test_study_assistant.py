@@ -231,6 +231,26 @@ class ApiTests(unittest.TestCase):
                 response = self.client.post("/quiz", json={"topic": "os", "n": n})
                 self.assertEqual(response.status_code, 200)
 
+    def test_max_length_applied_after_stripping_whitespace(self):
+        fake_ask = mock.Mock(return_value={"answer": "ok", "sources": []})
+        fake_quiz = mock.Mock(return_value=GOOD_QUIZ)
+        with mock.patch.object(api, "ask", fake_ask), mock.patch.object(api, "make_quiz", fake_quiz):
+            padded_q = "  " + ("x" * api.MAX_QUESTION_LENGTH) + "  "
+            self.assertEqual(self.client.post("/ask", json={"question": padded_q}).status_code, 200)
+            fake_ask.assert_called_once_with("x" * api.MAX_QUESTION_LENGTH)
+            self.assertEqual(
+                self.client.post("/ask", json={"question": "x" * (api.MAX_QUESTION_LENGTH + 1)}).status_code,
+                422,
+            )
+
+            padded_t = "  " + ("y" * api.MAX_TOPIC_LENGTH) + "  "
+            self.assertEqual(self.client.post("/quiz", json={"topic": padded_t}).status_code, 200)
+            fake_quiz.assert_called_once_with("y" * api.MAX_TOPIC_LENGTH, 3)
+            self.assertEqual(
+                self.client.post("/quiz", json={"topic": "y" * (api.MAX_TOPIC_LENGTH + 1)}).status_code,
+                422,
+            )
+
 
 class EvalTests(unittest.TestCase):
     def test_refusal_detection(self):
