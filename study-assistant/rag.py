@@ -83,6 +83,9 @@ def collect_sources(chunks) -> list[dict]:
 
 
 def ask(question: str) -> dict:
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("question must not be blank")
+    question = question.strip()
     chunks = get_retriever().invoke(question)
     if not chunks:
         # Nothing indexed: don't spend a model call on an empty context.
@@ -114,6 +117,9 @@ class InvalidQuizError(ValueError):
 
 
 def make_quiz(topic: str, n: int=3) -> dict:
+    if not isinstance(topic, str) or not topic.strip():
+        raise ValueError("topic must not be blank")
+    topic = topic.strip()
     if isinstance(n, bool) or not isinstance(n, int) or not (1 <= n <= 10):
         raise ValueError("n must be an integer between 1 and 10")
     chunks = get_retriever().invoke(topic)
