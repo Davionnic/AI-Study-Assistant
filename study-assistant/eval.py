@@ -30,14 +30,26 @@ def main() -> int:
     if not tests:
         print("No eval test cases configured.")
         return 1
+    for t in tests:
+        if not isinstance(t, dict):
+            print(f"Error: eval test case must be a dict, got {type(t).__name__}")
+            return 1
+        question = t.get("question")
+        if not isinstance(question, str) or not question.strip():
+            print(f"Error: eval test case is missing a valid question: {t!r}")
+            return 1
+        if not t.get("refuse"):
+            keywords = t.get("keywords")
+            if (
+                not isinstance(keywords, list)
+                or not keywords
+                or not all(isinstance(k, str) and k.strip() for k in keywords)
+            ):
+                print(f"Error: eval test case is missing valid keywords: {question!r}")
+                return 1
     judge = None
     passed = 0
     for t in tests:
-        if not t.get("refuse"):
-            keywords = t.get("keywords")
-            if not keywords or not isinstance(keywords, list):
-                print(f"Error: eval test case is missing keywords: {t.get('question')!r}")
-                return 1
         try:
             result = ask(t["question"])
         except groq.GroqError as exc:
