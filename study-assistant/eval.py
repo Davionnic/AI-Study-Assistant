@@ -38,6 +38,9 @@ def main() -> int:
         if not isinstance(question, str) or not question.strip():
             print(f"Error: eval test case is missing a valid question: {t!r}")
             return 1
+        if "refuse" in t and not isinstance(t["refuse"], bool):
+            print(f"Error: eval test case 'refuse' must be a boolean: {question!r}")
+            return 1
         if not t.get("refuse"):
             keywords = t.get("keywords")
             if (
@@ -55,7 +58,10 @@ def main() -> int:
         except groq.GroqError as exc:
             print(f"Error: {groq_error_message(exc)}")
             return 1
-        answer = result["answer"]
+        answer = result.get("answer")
+        if not isinstance(answer, str):
+            print(f"Error: model returned a non-string answer for {t['question']!r}")
+            return 1
         lower = answer.lower()
 
         if answer == NO_NOTES_MESSAGE and not result.get("sources"):
@@ -72,7 +78,7 @@ def main() -> int:
                 except groq.GroqError as exc:
                     print(f"Error: {groq_error_message(exc)}")
                     return 1
-            keyword_ok = all(k.lower() in lower for k in t["keywords"])
+            keyword_ok = all(k.strip().lower() in lower for k in t["keywords"])
             try:
                 verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t["keywords"]})
             except groq.GroqError as exc:
