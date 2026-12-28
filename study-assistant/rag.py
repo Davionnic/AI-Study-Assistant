@@ -59,13 +59,15 @@ def collect_sources(chunks) -> list[dict]:
     sources = []
     seen = set()
     for c in chunks:
-        raw_page = c.metadata.get("page")
+        raw_meta = getattr(c, "metadata", None)
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        raw_page = meta.get("page")
         page_idx = (
             raw_page
             if isinstance(raw_page, int) and not isinstance(raw_page, bool) and raw_page >= 0
             else 0
         )
-        raw_source = c.metadata.get("source")
+        raw_source = meta.get("source")
         source = (
             raw_source.strip()
             if isinstance(raw_source, str) and raw_source.strip()
