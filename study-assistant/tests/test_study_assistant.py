@@ -105,6 +105,19 @@ class AskTests(unittest.TestCase):
         )
 
 
+    def test_collect_sources_handles_none_or_non_dict_metadata(self):
+        chunks = [
+            SimpleNamespace(page_content="a", metadata=None),
+            SimpleNamespace(page_content="b", metadata=["not", "a", "dict"]),
+            SimpleNamespace(page_content="c"),  # no metadata attribute at all
+            SimpleNamespace(page_content="d", metadata={"source": "ok.pdf", "page": 2}),
+        ]
+        self.assertEqual(
+            rag.collect_sources(chunks),
+            [{"source": "Unknown source", "page": 1}, {"source": "ok.pdf", "page": 3}],
+        )
+
+
 GOOD_QUIZ = {
     "questions": [
         {
@@ -612,6 +625,74 @@ class EvalValidationTests(unittest.TestCase):
         ):
             self.assertEqual(eval_script.main(), 0)
         ask_mock.assert_called_once_with("Who won?")
+
+    def test_non_boolean_refuse_fails_before_any_model_call(self):
+        good = {"question": "What is Pabili Po?", "keywords": ["game"]}
+        for bad_refuse in ("yes", "true", 1, 0, None, [True]):
+            with self.subTest(refuse=bad_refuse):
+                bad = {"question": "Who won?", "refuse": bad_refuse}
+                code, ask_mock, llm_mock, printed = self.run_main([good, bad])
+                self.assertEqual(code, 1)
+                self.assertIn("'refuse' must be a boolean", printed)
+                ask_mock.assert_not_called()
+                llm_mock.assert_not_called()
+
+    def test_boolean_refuse_false_still_requires_keywords(self):
+        code, ask_mock, _, printed = self.run_main([{"question": "Who won?", "refuse": False}])
+        self.assertEqual(code, 1)
+        self.assertIn("missing valid keywords", printed)
+        ask_mock.assert_not_called()
+
+    def test_non_string_model_answer_fails_cleanly(self):
+        cases = [{"question": "Who won?", "refuse": True}]
+        for bad_answer in (None, 42, ["I don't know."], {"text": "I don't know."}):
+            with self.subTest(answer=bad_answer):
+                with (
+                    mock.patch.object(eval_script, "tests", cases),
+                    mock.patch.object(eval_script, "ask", return_value={"answer": bad_answer, "sources": []}),
+                    mock.patch.object(eval_script, "get_llm") as llm_mock,
+                    mock.patch("builtins.print") as print_mock,
+                ):
+                    code = eval_script.main()
+                printed = " ".join(str(c.args[0]) for c in print_mock.call_args_list if c.args)
+                self.assertEqual(code, 1)
+                self.assertIn("non-string answer", printed)
+                llm_mock.assert_not_called()
+
+        with (
+            mock.patch.object(eval_script, "tests", cases),
+            mock.patch.object(eval_script, "ask", return_value={"sources": []}),
+            mock.patch("builtins.print") as print_mock,
+        ):
+            self.assertEqual(eval_script.main(), 1)
+        printed = " ".join(str(c.args[0]) for c in print_mock.call_args_list if c.args)
+        self.assertIn("non-string answer", printed)
+
+    def test_keywords_are_stripped_before_matching(self):
+        class JudgeLLM:
+            def with_structured_output(self, schema):
+                return RunnableLambda(lambda _: eval_script.Verdict(correct=True, reason="ok"))
+
+        def run(keywords, answer):
+            with (
+                mock.patch.object(eval_script, "tests", [{"question": "What is Pabili Po?", "keywords": keywords}]),
+                mock.patch.object(
+                    eval_script, "ask", return_value={"answer": answer, "sources": [{"source": "a.pdf"}]}
+                ),
+                mock.patch.object(eval_script, "get_llm", return_value=JudgeLLM()),
+                mock.patch("builtins.print") as print_mock,
+            ):
+                code = eval_script.main()
+            printed = " ".join(str(c.args[0]) for c in print_mock.call_args_list if c.args)
+            return code, printed
+
+        code, printed = run(["  Game\t", " android "], "It is an Android game.")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("keywords=True", printed)
+
+        code, printed = run(["  Game  "], "It is a puzzle.")
+        self.assertEqual(code, 1, printed)
+        self.assertIn("keywords=False", printed)
 
 
 if __name__ == "__main__":
