@@ -128,9 +128,14 @@ def make_quiz(topic: str, n: int=3) -> dict:
     if not chunks:
         return {"questions": []}
     context = "\n\n".join([c.page_content for c in chunks])
+    from pydantic import ValidationError
+
     quiz_llm = get_llm().with_structured_output(Quiz)
-    quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
-    if quiz is None or not quiz.questions:
+    try:
+        quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
+    except ValidationError as exc:
+        raise InvalidQuizError("The model did not return a valid quiz.") from exc
+    if not isinstance(quiz, Quiz) or not quiz.questions:
         raise InvalidQuizError("The model did not return a valid quiz.")
     return quiz.model_dump()
 
