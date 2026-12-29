@@ -85,6 +85,27 @@ class AskTests(unittest.TestCase):
             result = rag.ask("q")
         self.assertEqual(result["sources"], [{"source": "Unknown source", "page": 1}])
 
+    def test_ask_and_make_quiz_skip_blank_chunks_and_normalize_list_content(self):
+        blank_retriever = FakeRetriever([
+            SimpleNamespace(page_content=None, metadata={}),
+            SimpleNamespace(page_content="   ", metadata={}),
+        ])
+        llm = mock.Mock()
+        with mock.patch.object(rag, "get_retriever", return_value=blank_retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            self.assertEqual(rag.ask("q"), {"answer": rag.NO_NOTES_MESSAGE, "sources": []})
+            self.assertEqual(rag.make_quiz("topic", 1), {"questions": []})
+        llm.assert_not_called()
+
+        retriever = FakeRetriever([doc("A process is a program in execution.")])
+        list_llm = RunnableLambda(
+            lambda _: SimpleNamespace(content=[{"type": "text", "text": "A process."}])
+        )
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=list_llm):
+            res = rag.ask("What is a process?")
+        self.assertEqual(res["answer"], "A process.")
+
     def test_collect_sources_handles_none_page(self):
         chunks = [SimpleNamespace(page_content="text", metadata={"source": "a.pdf", "page": None})]
         self.assertEqual(rag.collect_sources(chunks), [{"source": "a.pdf", "page": 1}])

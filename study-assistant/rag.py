@@ -84,18 +84,41 @@ def collect_sources(chunks) -> list[dict]:
     return sources
 
 
+def _join_context(chunks) -> str:
+    parts = []
+    for c in chunks:
+        text = getattr(c, "page_content", None)
+        if isinstance(text, str) and text.strip():
+            parts.append(text)
+    return "\n\n".join(parts)
+
+
+def _normalize_answer_content(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        pieces = []
+        for item in content:
+            if isinstance(item, str):
+                pieces.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                pieces.append(item["text"])
+        return "".join(pieces)
+    return "" if content is None else str(content)
+
+
 def ask(question: str) -> dict:
     if not isinstance(question, str) or not question.strip():
         raise ValueError("question must not be blank")
     question = question.strip()
     chunks = get_retriever().invoke(question)
-    if not chunks:
+    context = _join_context(chunks or [])
+    if not context:
         # Nothing indexed: don't spend a model call on an empty context.
         return {"answer": NO_NOTES_MESSAGE, "sources": []}
-    context = "\n\n".join([c.page_content for c in chunks])
     answer = (prompt_template | get_llm()).invoke({"context": context, "question": question})
     return {
-        "answer": answer.content,
+        "answer": _normalize_answer_content(getattr(answer, "content", "")),
         "sources": collect_sources(chunks)
     }
 
@@ -135,9 +158,9 @@ def make_quiz(topic: str, n: int=3) -> dict:
     if isinstance(n, bool) or not isinstance(n, int) or not (1 <= n <= 10):
         raise ValueError("n must be an integer between 1 and 10")
     chunks = get_retriever().invoke(topic)
-    if not chunks:
+    context = _join_context(chunks or [])
+    if not context:
         return {"questions": []}
-    context = "\n\n".join([c.page_content for c in chunks])
     from pydantic import ValidationError
 
     quiz_llm = get_llm().with_structured_output(Quiz)
