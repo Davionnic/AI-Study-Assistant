@@ -151,6 +151,21 @@ class QuizSchemaTests(unittest.TestCase):
             with self.subTest(answer_index=bad), self.assertRaises(ValidationError):
                 rag.Quiz.model_validate(self._question(answer_index=bad))
 
+    def test_rejects_blank_question_explanation_or_choices(self):
+        for overrides in (
+            {"question": "   "},
+            {"explanation": ""},
+            {"choices": ["A", "   ", "C", "D"]},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(ValidationError):
+                rag.Quiz.model_validate(self._question(**overrides))
+        padded = rag.Quiz.model_validate(
+            self._question(question="  Q?  ", choices=[" A ", " B ", " C ", " D "], explanation="  E  ")
+        )
+        self.assertEqual(padded.questions[0].question, "Q?")
+        self.assertEqual(padded.questions[0].choices, ["A", "B", "C", "D"])
+        self.assertEqual(padded.questions[0].explanation, "E")
+
 
 class MakeQuizTests(unittest.TestCase):
     def test_make_quiz_returns_plain_dict(self):

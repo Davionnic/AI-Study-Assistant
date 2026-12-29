@@ -6,7 +6,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 load_dotenv()  # Load environment variables from .env file
@@ -100,10 +100,20 @@ def ask(question: str) -> dict:
     }
 
 class QuizQuestion(BaseModel):
-    question: str
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str = Field(min_length=1)
     choices: list[str] = Field(description="Exactly 4 answer options", min_length=4, max_length=4)
     answer_index: int = Field(description="Index 0-3 of the correct choice", ge=0, le=3, strict=True)
-    explanation: str
+    explanation: str = Field(min_length=1)
+
+    @field_validator("choices")
+    @classmethod
+    def choices_not_blank(cls, values: list[str]) -> list[str]:
+        cleaned = [v.strip() for v in values]
+        if any(not v for v in cleaned):
+            raise ValueError("each quiz choice must not be blank")
+        return cleaned
 
 class Quiz(BaseModel):
     questions: list[QuizQuestion]
