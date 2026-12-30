@@ -235,6 +235,17 @@ class MakeQuizTests(unittest.TestCase):
             with self.assertRaises(rag.InvalidQuizError):
                 rag.make_quiz("processes", 1)
 
+        from langchain_core.exceptions import OutputParserException
+
+        def raise_parse_error(_):
+            raise OutputParserException("malformed json")
+
+        llm.with_structured_output.return_value = RunnableLambda(raise_parse_error)
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            with self.assertRaises(rag.InvalidQuizError):
+                rag.make_quiz("processes", 1)
+
 
 class ApiTests(unittest.TestCase):
     def setUp(self):

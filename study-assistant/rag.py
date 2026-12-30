@@ -161,12 +161,13 @@ def make_quiz(topic: str, n: int=3) -> dict:
     context = _join_context(chunks or [])
     if not context:
         return {"questions": []}
+    from langchain_core.exceptions import OutputParserException
     from pydantic import ValidationError
 
     quiz_llm = get_llm().with_structured_output(Quiz)
     try:
         quiz = (quiz_prompt | quiz_llm).invoke({"context": context, "topic": topic, "n": n})
-    except ValidationError as exc:
+    except (ValidationError, OutputParserException) as exc:
         raise InvalidQuizError("The model did not return a valid quiz.") from exc
     if not isinstance(quiz, Quiz) or not quiz.questions:
         raise InvalidQuizError("The model did not return a valid quiz.")
