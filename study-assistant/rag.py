@@ -55,10 +55,15 @@ def has_groq_key() -> bool:
 
 
 def collect_sources(chunks) -> list[dict]:
-    """Source file and 1-based page for each chunk, without repeating a page."""
+    """Source file and 1-based page for each non-blank chunk, without repeating a page."""
+    if not chunks:
+        return []
     sources = []
     seen = set()
     for c in chunks:
+        text = getattr(c, "page_content", None)
+        if not isinstance(text, str) or not text.strip():
+            continue
         raw_meta = getattr(c, "metadata", None)
         meta = raw_meta if isinstance(raw_meta, dict) else {}
         raw_page = meta.get("page")

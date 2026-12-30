@@ -110,6 +110,18 @@ class AskTests(unittest.TestCase):
         chunks = [SimpleNamespace(page_content="text", metadata={"source": "a.pdf", "page": None})]
         self.assertEqual(rag.collect_sources(chunks), [{"source": "a.pdf", "page": 1}])
 
+    def test_ask_and_collect_sources_exclude_blank_chunks_and_none(self):
+        self.assertEqual(rag.collect_sources(None), [])
+        retriever = FakeRetriever([
+            doc("   ", source="data/blank.pdf", page=0),
+            doc("A process is a program in execution.", source="data/notes.pdf", page=0),
+        ])
+        llm = FakeListChatModel(responses=["A process."])
+        with mock.patch.object(rag, "get_retriever", return_value=retriever), \
+             mock.patch.object(rag, "get_llm", return_value=llm):
+            result = rag.ask("What is a process?")
+        self.assertEqual(result["sources"], [{"source": "data/notes.pdf", "page": 1}])
+
     def test_collect_sources_clamps_negative_page_and_blank_source(self):
         chunks = [
             SimpleNamespace(page_content="t1", metadata={"source": None, "page": -2}),
