@@ -767,6 +767,33 @@ class EvalValidationTests(unittest.TestCase):
         self.assertEqual(code, 1, printed)
         self.assertIn("keywords=False", printed)
 
+    def test_malformed_judge_verdict_fails_cleanly(self):
+        from langchain_core.exceptions import OutputParserException
+
+        def _run_with_judge(fn):
+            class BadJudgeLLM:
+                def with_structured_output(self, schema):
+                    return RunnableLambda(fn)
+
+            with (
+                mock.patch.object(eval_script, "tests", [{"question": "Q?", "keywords": ["ok"]}]),
+                mock.patch.object(
+                    eval_script, "ask", return_value={"answer": "ok", "sources": [{"source": "a.pdf"}]}
+                ),
+                mock.patch.object(eval_script, "get_llm", return_value=BadJudgeLLM()),
+                mock.patch("builtins.print") as print_mock,
+            ):
+                code = eval_script.main()
+            return code, " ".join(str(c.args[0]) for c in print_mock.call_args_list if c.args)
+
+        def _raise_parser(_):
+            raise OutputParserException("bad verdict json")
+
+        for fn in (_raise_parser, lambda _: {"correct": True, "reason": "dict"}):
+            code, printed = _run_with_judge(fn)
+            self.assertEqual(code, 1, printed)
+            self.assertIn("invalid verdict", printed)
+
 
 if __name__ == "__main__":
     unittest.main()

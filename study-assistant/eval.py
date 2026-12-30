@@ -72,6 +72,9 @@ def main() -> int:
             ok = is_refusal(answer)
             reason = "refused" if ok else "answered something it shouldn't"
         else:
+            from langchain_core.exceptions import OutputParserException
+            from pydantic import ValidationError
+
             if judge is None:
                 try:
                     judge = judge_prompt | get_llm().with_structured_output(Verdict)
@@ -84,9 +87,12 @@ def main() -> int:
             except groq.GroqError as exc:
                 print(f"Error: {groq_error_message(exc)}")
                 return 1
-            ok = keyword_ok and verdict is not None and verdict.correct
-            judge_reason = verdict.reason if verdict is not None else "no verdict returned"
-            reason = f"keywords={keyword_ok}, judge={bool(verdict and verdict.correct)} ({judge_reason})"
+            except (ValidationError, OutputParserException):
+                verdict = None
+            valid_verdict = isinstance(verdict, Verdict)
+            ok = keyword_ok and valid_verdict and verdict.correct
+            judge_reason = verdict.reason if valid_verdict else "invalid verdict returned"
+            reason = f"keywords={keyword_ok}, judge={bool(valid_verdict and verdict.correct)} ({judge_reason})"
 
         passed += ok
         print(f"{'PASS' if ok else 'FAIL'} | {t['question']}\n   {reason}\n")
