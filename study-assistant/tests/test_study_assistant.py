@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -420,10 +421,28 @@ def write_pdf(path: Path, text: str) -> None:
 
 
 class IngestTests(unittest.TestCase):
-    def test_rerunning_ingest_does_not_duplicate_chunks(self):
+    @contextmanager
+    def chroma_workspace(self):
+        """Release every real persistent client before deleting the test directory."""
         from langchain_chroma import Chroma
 
+        stores = []
+
+        def open_chroma(*args, **kwargs):
+            store = Chroma(*args, **kwargs)
+            stores.append(store)
+            return store
+
         with tempfile.TemporaryDirectory() as tmp:
+            try:
+                with mock.patch.object(ingest, "Chroma", side_effect=open_chroma):
+                    yield tmp, open_chroma
+            finally:
+                for store in reversed(stores):
+                    store._client.close()
+
+    def test_rerunning_ingest_does_not_duplicate_chunks(self):
+        with self.chroma_workspace() as (tmp, open_chroma):
             tmp = Path(tmp)
             data = tmp / "data"
             data.mkdir()
@@ -437,14 +456,14 @@ class IngestTests(unittest.TestCase):
                 ingest.main()
                 ingest.main()
 
-            db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
+            db = open_chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
             self.assertEqual(db._collection.count(), 1)
 
     def test_reingest_reuses_embedding_model_and_keeps_index_on_write_failure(self):
         from langchain_chroma import Chroma
 
         self.assertIs(ingest.EMBEDDING_MODEL, rag.EMBEDDING_MODEL)
-        with tempfile.TemporaryDirectory() as tmp:
+        with self.chroma_workspace() as (tmp, open_chroma):
             tmp = Path(tmp)
             data = tmp / "data"
             data.mkdir()
@@ -462,13 +481,11 @@ class IngestTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "disk full"):
                         ingest.main()
 
-            db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
+            db = open_chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
             self.assertEqual(db._collection.count(), 1)
 
     def test_ingest_with_no_pdfs_keeps_existing_index(self):
-        from langchain_chroma import Chroma
-
-        with tempfile.TemporaryDirectory() as tmp:
+        with self.chroma_workspace() as (tmp, open_chroma):
             tmp = Path(tmp)
             data = tmp / "data"
             data.mkdir()
@@ -493,7 +510,7 @@ class IngestTests(unittest.TestCase):
                 for p in patches:
                     p.stop()
 
-            db = Chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
+            db = open_chroma(persist_directory=db_dir, embedding_function=FakeEmbeddings())
             self.assertEqual(db._collection.count(), 1)
 
 

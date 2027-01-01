@@ -112,11 +112,11 @@ def _normalize_answer_content(content) -> str:
     return "" if content is None else str(content)
 
 
-def ask(question: str) -> dict:
+def ask(question: str, *, retriever=None) -> dict:
     if not isinstance(question, str) or not question.strip():
         raise ValueError("question must not be blank")
     question = question.strip()
-    chunks = get_retriever().invoke(question)
+    chunks = (get_retriever() if retriever is None else retriever).invoke(question)
     context = _join_context(chunks or [])
     if not context:
         # Nothing indexed: don't spend a model call on an empty context.

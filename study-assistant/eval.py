@@ -1,3 +1,4 @@
+import argparse
 import sys
 
 import groq
@@ -26,11 +27,13 @@ def is_refusal(answer: str) -> bool:
     lower = answer.lower().replace("\u2019", "'")
     return "don't know" in lower or "do not know" in lower
 
-def main() -> int:
-    if not tests:
+def main(cases=None, answer_fn=None) -> int:
+    cases = tests if cases is None else cases
+    answer_fn = ask if answer_fn is None else answer_fn
+    if not cases:
         print("No eval test cases configured.")
         return 1
-    for t in tests:
+    for t in cases:
         if not isinstance(t, dict):
             print(f"Error: eval test case must be a dict, got {type(t).__name__}")
             return 1
@@ -52,9 +55,9 @@ def main() -> int:
                 return 1
     judge = None
     passed = 0
-    for t in tests:
+    for t in cases:
         try:
-            result = ask(t["question"])
+            result = answer_fn(t["question"])
         except groq.GroqError as exc:
             print(f"Error: {groq_error_message(exc)}")
             return 1
@@ -83,23 +86,86 @@ def main() -> int:
                     return 1
             keyword_ok = all(k.strip().lower() in lower for k in t["keywords"])
             try:
-                verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t["keywords"]})
+                verdict = judge.invoke({"question": t["question"], "answer": answer, "keywords": t.get("expected_facts", t["keywords"])})
             except groq.GroqError as exc:
                 print(f"Error: {groq_error_message(exc)}")
                 return 1
             except (ValidationError, OutputParserException):
                 verdict = None
             valid_verdict = isinstance(verdict, Verdict)
-            ok = keyword_ok and valid_verdict and verdict.correct
+            expected_source = t.get("source")
+            source_ok = expected_source is None or any(
+                isinstance(source, dict) and source.get("source") == expected_source
+                for source in (result.get("sources") or [])
+            )
+            ok = keyword_ok and source_ok and valid_verdict and verdict.correct
             judge_reason = verdict.reason if valid_verdict else "invalid verdict returned"
-            reason = f"keywords={keyword_ok}, judge={bool(valid_verdict and verdict.correct)} ({judge_reason})"
+            reason = f"keywords={keyword_ok}, source={source_ok}, judge={bool(valid_verdict and verdict.correct)} ({judge_reason})"
 
         passed += ok
         print(f"{'PASS' if ok else 'FAIL'} | {t['question']}\n   {reason}\n")
 
-    print(f"Score: {passed}/{len(tests)}")
-    return 0 if passed == len(tests) else 1
+    print(f"Score: {passed}/{len(cases)}")
+    return 0 if passed == len(cases) else 1
+
+
+def run_demo() -> int:
+    """Grade public sample notes with an isolated in-memory Chroma collection."""
+    from uuid import uuid4
+
+    from langchain_chroma import Chroma
+    from langchain_core.documents import Document
+    from langchain_huggingface import HuggingFaceEmbeddings
+
+    from rag import EMBEDDING_MODEL, has_groq_key
+
+    if not has_groq_key():
+        print("GROQ_API_KEY is not set. Copy .env.example to .env and add your Groq API key.")
+        return 1
+
+    # Synthetic course notes, deliberately independent of the user's PDFs.
+    notes = [
+        Document(page_content="In the fictional Ardent library, the borrowing limit is seven books. "
+                 "The standard loan period is fourteen days.",
+                 metadata={"source": "demo-library-notes", "page": 0}),
+        Document(page_content="The fictional Fern laboratory stores samples at four degrees Celsius. "
+                 "A curator reviews the temperature log every Monday.",
+                 metadata={"source": "demo-lab-notes", "page": 0}),
+        Document(page_content="The fictional Orion seminar takes place in Room 204. "
+                 "Participants submit a one-page reflection by Friday.",
+                 metadata={"source": "demo-seminar-notes", "page": 0}),
+    ]
+    demo_cases = [
+        {"question": "How long is the Ardent library's standard loan period?",
+         "keywords": ["days"], "source": "demo-library-notes"},
+        {"question": "On what day is the Fern laboratory temperature log reviewed?",
+         "keywords": ["monday"], "source": "demo-lab-notes"},
+        {"question": "Where does the Orion seminar take place?",
+         "keywords": ["204"], "source": "demo-seminar-notes"},
+        {"question": "What is the Ardent library's annual membership fee?", "refuse": True},
+    ]
+    # Accept both spelled-out and numeric answers in the loan-period check
+    # through the judge's semantic expected fact. The explicit keyword is
+    # retained as an additional format-independent check.
+    demo_cases[0]["expected_facts"] = "fourteen (14) days"
+    embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+    store = Chroma(collection_name=f"study_eval_{uuid4().hex}", embedding_function=embeddings)
+    try:
+        store.add_documents(notes)
+        retriever = store.as_retriever(search_kwargs={"k": 4})
+        print("Running demo eval on bundled synthetic notes (not your indexed PDFs).")
+        return main(demo_cases, lambda question: ask(question, retriever=retriever))
+    finally:
+        store.delete_collection()
+
+
+def cli(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Grade a study assistant's answers.")
+    parser.add_argument("--demo", action="store_true",
+                        help="Use bundled synthetic notes in a separate in-memory index.")
+    args = parser.parse_args(argv)
+    return run_demo() if args.demo else main()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli())

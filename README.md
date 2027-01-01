@@ -109,7 +109,7 @@ see your score with a percentage plus each explanation.
 **5. Evals**
 
 ```powershell
-python eval.py
+python eval.py --demo
 ```
 
 ## API endpoints
@@ -148,9 +148,11 @@ The quiz schema also requires exactly 4 choices and an `answer_index` from 0 to 
 - **LLM-as-judge** — the same Groq model returns a structured `{ correct, reason }` verdict
 - **Refusal test** — an off-notes question (for example, a World Cup trivia item) should be answered with "I don't know"
 
-The bundled cases in `eval.py` are examples. Replace the questions and keywords with real facts from your PDFs before treating the score as meaningful.
+The demo runs four repeatable checks against bundled fictional notes (three grounded questions with expected citations and one unsupported question). It creates and removes a separate, in-memory Chroma collection, never opening your existing notes index. It uses the normal embedding model, retrieval, answer prompt, and Groq judge. The first run may download the embedding model; a valid Groq API key is required.
 
-**Results:** coming soon, once the eval set is filled in from the ingested notes.
+To evaluate your own notes instead, edit the custom examples in `eval.py` and run `python eval.py` without `--demo` after ingestion. This uses your existing index.
+
+**Results:** the CLI prints per-question pass/fail reasons and a score, and exits nonzero if any case fails. Demo scores are smoke-test results, not an accuracy estimate for your own PDFs.
 
 ## Tests
 
@@ -180,5 +182,5 @@ It covers:
 - The default Groq model is `openai/gpt-oss-20b`. Groq sometimes retires models, so this may need to be updated.
 - The vector store is local Chroma, not a hosted database.
 - There is no live demo link yet.
-- Eval questions are still placeholders, so published accuracy numbers are not available yet.
-- Next: a completed eval set with reported scores, and a deployed API or UI.
+- The demo eval is a small smoke test; no general accuracy numbers are published.
+- Next: larger evaluation sets and a deployed API or UI.
