@@ -4,9 +4,11 @@ The CLIs are run with a small driver that swaps in fake retriever and chat
 model objects, so no Groq key, network, or embedding download is needed.
 """
 
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -43,6 +45,8 @@ DRIVER = textwrap.dedent(
 
     def fake_make_quiz(topic, n=3):
         fail_if_needed()
+        if mode == "no_generation":
+            raise AssertionError("Offline replay attempted a model call")
         if mode == "invalid_quiz":
             raise rag.InvalidQuizError("The model did not return a valid quiz.")
         if mode == "empty":
@@ -55,17 +59,18 @@ DRIVER = textwrap.dedent(
 
     rag.ask = fake_ask
     rag.make_quiz = fake_make_quiz
-    runpy.run_module(sys.argv[1], run_name="__main__")
+    module = sys.argv.pop(1)
+    runpy.run_module(module, run_name="__main__")
     """
 )
 
 
-def run_cli(module, stdin, mode="notes", drop_key=False):
+def run_cli(module, stdin, mode="notes", drop_key=False, args=()):
     env = dict(os.environ, FAKE_MODE=mode, HF_HUB_OFFLINE="1", GROQ_API_KEY="test-key")
     if drop_key:
         env.pop("GROQ_API_KEY", None)
     return subprocess.run(
-        [sys.executable, "-c", DRIVER, module],
+        [sys.executable, "-c", DRIVER, module, *map(str, args)],
         cwd=HERE, env=env, input=stdin, capture_output=True, text=True, timeout=120,
     )
 
@@ -154,6 +159,51 @@ class QuizCliTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("Quiz stopped.", r.stdout)
         self.assertNotIn("Traceback", r.stderr)
+
+    def test_saves_generated_quiz_then_replays_it_without_model_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "practice.json"
+            saved = run_cli("quiz_cli", "processes\n2\nB\nA\n", mode="quiz",
+                            args=("--save", path))
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            self.assertIn("Score: 1/2 (50%)", saved.stdout)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(payload["questions"]), 2)
+            self.assertEqual(payload["questions"][1]["answer_index"], 1)
+
+            replayed = run_cli("quiz_cli", "B\nB\n", mode="no_generation", drop_key=True,
+                               args=("--load", path))
+            self.assertEqual(replayed.returncode, 0, replayed.stderr)
+            self.assertIn("Question 2?", replayed.stdout)
+            self.assertIn("Why: Because x.", replayed.stdout)
+            self.assertIn("Score: 2/2 (100%)", replayed.stdout)
+            self.assertNotIn("Quiz topic:", replayed.stdout)
+
+    def test_rejects_existing_export_before_generation_and_keeps_its_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "existing.json"
+            path.write_text("keep this", encoding="utf-8")
+            r = run_cli("quiz_cli", "", mode="no_generation", args=("--save", path))
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("already exists", r.stdout)
+            self.assertEqual(path.read_text(encoding="utf-8"), "keep this")
+
+    def test_rejects_invalid_imports_without_prompting_or_model_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invalid.json"
+            for payload in (
+                "not json",
+                '{"questions":[]}',
+                '{"questions":[{"question":"q","choices":["a","b"],"answer_index":0,"explanation":"e"}]}',
+                '{"questions":[{"question":"q","choices":["a","b","c","d"],"answer_index":4,"explanation":"e"}]}',
+            ):
+                with self.subTest(payload=payload):
+                    path.write_text(payload, encoding="utf-8")
+                    r = run_cli("quiz_cli", "", mode="no_generation", args=("--load", path))
+                    self.assertEqual(r.returncode, 1, r.stderr)
+                    self.assertIn("Could not load quiz", r.stdout)
+                    self.assertNotIn("Your answer", r.stdout)
+                    self.assertNotIn("Traceback", r.stderr)
 
     def test_invalid_quiz_error_prints_message_without_traceback(self):
         r = run_cli("quiz_cli", "processes\n\n", mode="invalid_quiz")

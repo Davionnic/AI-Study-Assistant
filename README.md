@@ -106,6 +106,25 @@ see your score with a percentage plus each explanation.
 - If no questions come back (for example, nothing is indexed yet), it says so instead of printing `Score: 0/0`.
 - A Groq failure prints a short explanation instead of a traceback, and ending input early (Ctrl+D) stops the quiz cleanly.
 
+To generate and save a quiz for later study, then practice it immediately:
+
+```powershell
+python quiz_cli.py --save ../../my-practice-quiz.json
+```
+
+To repeat the same questions without contacting Groq, rebuilding an index, or
+entering a topic:
+
+```powershell
+python quiz_cli.py --load ../../my-practice-quiz.json
+```
+
+A saved file uses the same `{"questions": [...]}` schema as the quiz API, so
+an API response can also be loaded. Imported questions are checked using the
+existing quiz schema and must contain 1-10 questions. Saving will never overwrite
+a file. The file contains answer keys and generated explanations from your notes;
+choose a private location outside version control if the material is sensitive.
+
 **5. Evals**
 
 ```powershell

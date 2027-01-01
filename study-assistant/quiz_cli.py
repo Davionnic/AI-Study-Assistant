@@ -4,11 +4,14 @@ Asks for a topic, shows each question with choices A-D, and reports the score.
 Invalid answers are asked again instead of being counted as wrong, and Groq
 failures or missing notes are reported with a clear message.
 """
+import argparse
 import sys
+from pathlib import Path
 
 import groq
 
-from rag import InvalidQuizError, NO_NOTES_MESSAGE, groq_error_message, make_quiz
+from pydantic import ValidationError
+from rag import InvalidQuizError, NO_NOTES_MESSAGE, Quiz, groq_error_message, make_quiz
 
 LETTERS = "ABCD"
 DEFAULT_QUESTIONS = 3
@@ -60,8 +63,51 @@ def run_quiz(quiz: dict) -> None:
     print(f"\nScore: {score}/{len(questions)} ({percent}%)")
 
 
-def main() -> int:
+def validate_saved_quiz(quiz: Quiz) -> Quiz:
+    if not MIN_QUESTIONS <= len(quiz.questions) <= MAX_QUESTIONS:
+        raise InvalidQuizError(f"Saved quizzes must contain {MIN_QUESTIONS}-{MAX_QUESTIONS} questions.")
+    return quiz
+
+
+def load_quiz(path: Path) -> dict:
+    """Read the same question schema returned by the quiz API, without model calls."""
     try:
+        quiz = Quiz.model_validate_json(path.read_text(encoding="utf-8"))
+    except (ValidationError, UnicodeError) as exc:
+        raise InvalidQuizError("The file is not a valid quiz JSON document.") from exc
+    return validate_saved_quiz(quiz).model_dump()
+
+
+def save_quiz(path: Path, quiz: dict) -> None:
+    """Write a portable quiz without overwriting a previous deck."""
+    validated = validate_saved_quiz(Quiz.model_validate(quiz))
+    # Validate and serialize before creating the file.
+    content = validated.model_dump_json(indent=2) + "\n"
+    with path.open("x", encoding="utf-8") as output:
+        output.write(content)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Generate and practice multiple-choice quizzes.")
+    files = parser.add_mutually_exclusive_group()
+    files.add_argument("--save", type=Path, metavar="FILE", help="Save the generated quiz, then practice it.")
+    files.add_argument("--load", type=Path, metavar="FILE", help="Practice an existing quiz without model calls.")
+    args = parser.parse_args(argv)
+    try:
+        if args.load is not None:
+            try:
+                quiz = load_quiz(args.load)
+            except (OSError, InvalidQuizError) as exc:
+                print(f"Could not load quiz: {exc}")
+                return 1
+            print(f"Loaded {len(quiz['questions'])} question(s) from {args.load}.")
+            run_quiz(quiz)
+            return 0
+
+        if args.save is not None and args.save.exists():
+            print(f"Could not save quiz: {args.save} already exists. Choose a new file.")
+            return 1
+
         topic = input("Quiz topic: ").strip()
         if not topic:
             print("Please enter a topic.")
@@ -87,6 +133,13 @@ def main() -> int:
             print(NO_NOTES_MESSAGE)
             return 1
 
+        if args.save is not None:
+            try:
+                save_quiz(args.save, quiz)
+            except (OSError, ValidationError, InvalidQuizError) as exc:
+                print(f"Could not save quiz: {exc}")
+                return 1
+            print(f"Saved quiz to {args.save}.")
         run_quiz(quiz)
         return 0
     except (EOFError, KeyboardInterrupt):
