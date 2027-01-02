@@ -824,6 +824,26 @@ class EvalValidationTests(unittest.TestCase):
             self.assertEqual(code, 1, printed)
             self.assertIn("invalid verdict", printed)
 
+    def test_validates_source_expected_facts_generators_and_non_dict_result(self):
+        good = {"question": "Q?", "keywords": ["ok"]}
+        for bad in (
+            {"question": "Q?", "keywords": ["ok"], "source": "   "},
+            {"question": "Q?", "keywords": ["ok"], "expected_facts": "   "},
+        ):
+            code, ask_mock, llm_mock, _ = self.run_main([good, bad])
+            self.assertEqual(code, 1)
+            ask_mock.assert_not_called()
+            llm_mock.assert_not_called()
+
+        with mock.patch("builtins.print"):
+            self.assertEqual(
+                eval_script.main(
+                    cases=(c for c in [{"question": "Who?", "refuse": True}]),
+                    answer_fn=lambda _q: None,
+                ),
+                1,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

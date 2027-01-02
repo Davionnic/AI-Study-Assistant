@@ -28,7 +28,8 @@ def is_refusal(answer: str) -> bool:
     return "don't know" in lower or "do not know" in lower
 
 def main(cases=None, answer_fn=None) -> int:
-    cases = tests if cases is None else cases
+    raw_cases = tests if cases is None else cases
+    cases = list(raw_cases) if raw_cases is not None else []
     answer_fn = ask if answer_fn is None else answer_fn
     if not cases:
         print("No eval test cases configured.")
@@ -44,6 +45,20 @@ def main(cases=None, answer_fn=None) -> int:
         if "refuse" in t and not isinstance(t["refuse"], bool):
             print(f"Error: eval test case 'refuse' must be a boolean: {question!r}")
             return 1
+        if "source" in t and t["source"] is not None:
+            if not isinstance(t["source"], str) or not t["source"].strip():
+                print(f"Error: eval test case 'source' must be a non-blank string: {question!r}")
+                return 1
+        if "expected_facts" in t and t["expected_facts"] is not None:
+            ef = t["expected_facts"]
+            valid_ef = (isinstance(ef, str) and bool(ef.strip())) or (
+                isinstance(ef, list)
+                and bool(ef)
+                and all(isinstance(x, str) and bool(x.strip()) for x in ef)
+            )
+            if not valid_ef:
+                print(f"Error: eval test case 'expected_facts' is invalid: {question!r}")
+                return 1
         if not t.get("refuse"):
             keywords = t.get("keywords")
             if (
@@ -60,6 +75,9 @@ def main(cases=None, answer_fn=None) -> int:
             result = answer_fn(t["question"])
         except groq.GroqError as exc:
             print(f"Error: {groq_error_message(exc)}")
+            return 1
+        if not isinstance(result, dict):
+            print(f"Error: model returned a non-dict response for {t['question']!r}")
             return 1
         answer = result.get("answer")
         if not isinstance(answer, str):
