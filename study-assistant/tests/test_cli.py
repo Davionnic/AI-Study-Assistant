@@ -137,6 +137,33 @@ class QuizCliTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("Please enter a number from 1 to 10.", r.stdout)
 
+    def test_save_missing_parent_dir_fails_before_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "missing_dir" / "quiz.json"
+            r = run_cli("quiz_cli", "", "--save", str(target), mode="no_generation")
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("does not exist", r.stdout)
+
+    def test_load_quiz_accepts_utf8_bom(self):
+        import json
+
+        payload = {
+            "questions": [
+                {
+                    "question": "Q?",
+                    "choices": ["A", "B", "C", "D"],
+                    "answer_index": 1,
+                    "explanation": "E",
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = Path(tmp) / "bom.json"
+            deck.write_bytes(b"\xef\xbb\xbf" + json.dumps(payload).encode("utf-8"))
+            r = run_cli("quiz_cli", "B\n", "--load", str(deck), mode="no_generation")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Score: 1/1 (100%)", r.stdout)
+
     def test_blank_topic_is_rejected(self):
         r = run_cli("quiz_cli", "   \n", mode="quiz")
         self.assertEqual(r.returncode, 1)

@@ -72,7 +72,7 @@ def validate_saved_quiz(quiz: Quiz) -> Quiz:
 def load_quiz(path: Path) -> dict:
     """Read the same question schema returned by the quiz API, without model calls."""
     try:
-        quiz = Quiz.model_validate_json(path.read_text(encoding="utf-8"))
+        quiz = Quiz.model_validate_json(path.read_text(encoding="utf-8-sig"))
     except (ValidationError, UnicodeError) as exc:
         raise InvalidQuizError("The file is not a valid quiz JSON document.") from exc
     return validate_saved_quiz(quiz).model_dump()
@@ -104,9 +104,13 @@ def main(argv=None) -> int:
             run_quiz(quiz)
             return 0
 
-        if args.save is not None and args.save.exists():
-            print(f"Could not save quiz: {args.save} already exists. Choose a new file.")
-            return 1
+        if args.save is not None:
+            if args.save.exists():
+                print(f"Could not save quiz: {args.save} already exists. Choose a new file.")
+                return 1
+            if not args.save.parent.is_dir():
+                print(f"Could not save quiz: directory {args.save.parent} does not exist.")
+                return 1
 
         topic = input("Quiz topic: ").strip()
         if not topic:
