@@ -261,6 +261,17 @@ class MakeQuizTests(unittest.TestCase):
         ):
             rag.make_quiz("processes", 1)
 
+        twelve = rag.Quiz.model_validate(
+            {"questions": [GOOD_QUIZ["questions"][0] for _ in range(12)]}
+        )
+        llm.with_structured_output.return_value = RunnableLambda(lambda _: twelve)
+        with (
+            mock.patch.object(rag, "get_retriever", return_value=retriever),
+            mock.patch.object(rag, "get_llm", return_value=llm),
+        ):
+            capped = rag.make_quiz("processes", 3)
+        self.assertEqual(len(capped["questions"]), 3)
+
 
 class ApiTests(unittest.TestCase):
     def setUp(self):

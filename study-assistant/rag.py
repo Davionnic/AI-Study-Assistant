@@ -176,7 +176,7 @@ def make_quiz(topic: str, n: int=3) -> dict:
         raise InvalidQuizError("The model did not return a valid quiz.") from exc
     if not isinstance(quiz, Quiz) or not quiz.questions:
         raise InvalidQuizError("The model did not return a valid quiz.")
-    return quiz.model_dump()
+    return {"questions": [q.model_dump() for q in quiz.questions[:n]]}
 
 
 def groq_error_message(exc: groq.GroqError) -> str:
